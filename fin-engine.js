@@ -294,3 +294,65 @@ function finAdvice(profile, D) {
   let rows = []; try { rows = reSettleAdvice(finToRE(P, D)); } catch (e) { rows = []; }
   return rows.map((a) => ({ id: a.id, name: a.name, verdict: a.verdict, why: a.why, saveSettle: a.saveSettle, saveBuyout: a.saveBuyout, cashOk: a.cashOk, unlock: finUnlock(P, D, a.id) }));
 }
+
+/* ---------- YOUR OWN PLAN (finScenario): actions you set, carried out in date order ----------
+   actions = [{ loanId, kind: "refi" | "settle" | "new", date, size: "max" | "same" | <instalment> }]. Each is put through the
+   bank's tests on its date, on the profile as the earlier actions left it:
+     refi   — the loan (a personal loan, old enough, running) is cleared at its settlement cost that day by a new loan at the
+              personal-loan terms: "max" = the largest instalment the rules allow (its own instalment + the free room, within
+              the per-loan limit), "same" = its present instalment, a number = that instalment (kept between what clears the old
+              loan and the maximum). cash = new loan − settlement cost. The new loan starts that day (first instalment on the
+              next collection day) and may itself be refinanced only once refiMinMonths old.
+     settle — paid off from your cash that day (cash is negative: its settlement cost).
+     new    — a new personal loan in a free slot ("max" or an instalment).
+   Returns { steps: [{ ...action, ok, why, firstDate, amount, payoff, fee, cash, instOld, instNew, endDate, extraProfit,
+   instAfter, instPctAfter, debtAfter }], cashIn, cashOut, net, extraProfit, profile } — profile = yours with the plan applied
+   (settled loans carry settleDate, new loans their own asOf), so finState / finBest / finTimeline run on it. ---------- */
+function finScenario(profile, actions) {
+  const P = finMerge(profile), work = { ...P, loans: P.loans.map((l) => ({ ...l })) };
+  const list = (actions || []).filter((a) => a && finParse(a.date)).map((a, i) => ({ ...a, date: finFmt(finParse(a.date)), _i: i })).sort((a, b) => finDays(a.date) - finDays(b.date) || a._i - b._i);
+  const remProfit = (l) => { let b = l.bal, s = 0; const r = l.rate / 1200; for (let k = 0; k < 1200 && b > 0.5; k++) { const i = b * r; s += i; b -= Math.min(b + i, l.inst) - i; } return s; };
+  const steps = []; let n = 0;
+  for (const a of list) {
+    const S = finState(work, a.date), l = a.kind === "new" ? null : S.loans.find((x) => String(x.id) === String(a.loanId));
+    const src = l ? work.loans.find((x) => String(x.id) === String(a.loanId)) : null;
+    const fail = (why, firstDate) => steps.push({ ...a, name: l ? l.name : "New personal loan", ok: false, why, firstDate: firstDate || null, cash: 0, instAfter: S.inst, instPctAfter: S.instPct, debtAfter: S.debt });
+    const addLoan = (name, amount, origin) => { const inst = rePmt(amount, S.rPl, S.nPl), nl = { id: `plan${++n}-${a.date}`, name, type: "personal", balance: amount, installment: inst, monthsLeft: S.nPl, rate: S.rPl, ageMonths: 0, asOf: a.date, startDate: a.date, canRefi: true, canSettle: true, origin: origin == null ? null : origin, planned: true }; work.loans.push(nl); return { nl, inst }; };
+    const done = (o) => { const A = finState(work, a.date); steps.push({ ...a, ok: true, why: "", firstDate: null, ...o, instAfter: A.inst, instPctAfter: A.instPct, debtAfter: A.debt }); };
+    if (a.kind === "new") {
+      if (S.slots < 1) { fail(`${P.maxPersonalLoans} personal loans are already running on that date`); continue; }
+      const max = Math.min(S.perLoanInst, S.totalRoom), want = typeof a.size === "number" ? Math.min(max, Math.max(0, a.size)) : max;
+      if (want < 1) { fail(`your instalments already use the ${S.capPct}% limit on that date`); continue; }
+      const amount = Math.min(rePrincipalFor(want, S.rPl, S.nPl), P.plCap), { nl, inst } = addLoan("New personal loan", amount, null);
+      done({ name: "New personal loan", amount, payoff: 0, fee: 0, cash: amount, instOld: 0, instNew: inst, endDate: finLoanAt(nl, work, a.date).endDate, extraProfit: inst * S.nPl - amount, newId: nl.id });
+      continue;
+    }
+    if (!l || !src) { fail("this loan is not in your figures"); continue; }
+    if (!l.running) { fail(l.settled ? `already cleared on ${l.settledOn} by an earlier step` : l.notYet ? "not started yet on that date" : `it has ended by then (${l.endDate})`); continue; }
+    if (a.kind === "settle") {
+      if (l.canSettle === false) { fail("marked: may not be settled early"); continue; }
+      src.settleDate = a.date;
+      done({ name: l.name, amount: 0, payoff: l.settleCost, fee: l.fee + l.accrued, cash: -l.settleCost, instOld: l.inst, instNew: 0, endDate: a.date, extraProfit: l.fee + l.accrued - remProfit(l) });
+      continue;
+    }
+    // refinance
+    if (l.type === "mortgage") { fail("a mortgage is not refinanced here"); continue; }
+    if (!l.refiOk) { fail(l.canRefi === false ? "marked: may not be refinanced" : `not yet ${P.refiMinMonths} months old on that date`, l.refiFrom); continue; }
+    const maxInst = Math.min(S.perLoanInst, l.inst + S.totalRoom), minInst = rePmt(l.settleCost, S.rPl, S.nPl);
+    const want = a.size === "same" ? Math.min(l.inst, maxInst) : typeof a.size === "number" ? Math.min(maxInst, Math.max(minInst, a.size)) : maxInst;
+    const amount = Math.min(rePrincipalFor(want, S.rPl, S.nPl), P.plCap);
+    if (amount < l.settleCost - 0.5) { fail(maxInst < minInst - 0.5 ? `the largest new loan the rules allow (${Math.round(Math.min(rePrincipalFor(maxInst, S.rPl, S.nPl), P.plCap)).toLocaleString("en-US")}) would not clear it (${Math.round(l.settleCost).toLocaleString("en-US")})` : `at that instalment the new loan would not clear it — it needs at least ${Math.round(minInst).toLocaleString("en-US")} a month`); continue; }
+    src.settleDate = a.date;
+    const { nl, inst } = addLoan(`${l.name} (refinanced)`, amount, l.id);
+    done({ name: l.name, amount, payoff: l.settleCost, fee: l.fee + l.accrued, cash: amount - l.settleCost, instOld: l.inst, instNew: inst, minInst, maxInst, endDate: finLoanAt(nl, work, a.date).endDate, extraProfit: inst * S.nPl - amount + l.fee + l.accrued - remProfit(l), newId: nl.id });
+  }
+  const ok = steps.filter((s) => s.ok), cashIn = ok.reduce((x, s) => x + Math.max(0, s.cash), 0), cashOut = ok.reduce((x, s) => x + Math.max(0, -s.cash), 0);
+  return { steps, cashIn, cashOut, net: cashIn - cashOut, extraProfit: ok.reduce((x, s) => x + s.extraProfit, 0), profile: work };
+}
+// the first date on which every personal loan that may be refinanced is old enough (null: none, or one never is in 10 years)
+function finFirstUnified(profile, from) {
+  const P = finMerge(profile), S = finState(P, from), can = S.loans.filter((l) => l.running && l.type !== "mortgage" && l.canRefi !== false);
+  if (!can.length) return null;
+  let d = from; for (const l of can) if (l.refiFrom && finDays(l.refiFrom) > finDays(d)) d = l.refiFrom;
+  return d;
+}

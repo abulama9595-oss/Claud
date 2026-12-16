@@ -13,7 +13,7 @@
   <script src="engine.js?v=49f90b7b1c"></script>
   <script src="re2-engine.js?v=49f90b7b1c"></script>
   <script src="re2-ui.js?v=49f90b7b1c"></script>
-  <script src="fin-engine.js?v=0719f59a99"></script>
+  <script src="fin-engine.js?v=b3a2023e35"></script>
   <style>
     :root { --bg: #F1EDE4; --paper: #FBFAF6; --ink: #0E1A2B; --text: #1B2733; --sub: #56616C; --brass: #B0823A; --brassTx: #8A6427; --pos: #276B55; --neg: #A33D29; --line: #DBD4C5; --lineIn: #9C9381; }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -137,7 +137,18 @@
         </div></div>
       );
 
-      const P = useMemo(() => (prof ? finMerge(prof) : null), [prof]);
+      // (a loan's old "what if: settle it on" date is now part of My plan)
+      const P = useMemo(() => (prof ? finMerge({ ...prof, plan: undefined, loans: (prof.loans || []).map((l) => ({ ...l, settleDate: null })) }) : null), [prof]);
+      // MY PLAN: one card per loan (keep / refinance / settle, when, how much), optionally all refinances on one date
+      const myPlan = (prof && prof.plan) || {}, cards = myPlan.cards || {};
+      const uniDate = finParse(myPlan.unifiedDate) ? myPlan.unifiedDate : today;
+      const actions = useMemo(() => { if (!P) return []; const out = [];
+        for (const l of P.loans) { const c = cards[l.id]; if (!c || !c.kind || c.kind === "keep") continue; const refi = c.kind === "refi";
+          out.push({ loanId: l.id, kind: refi ? "refi" : "settle", date: refi && myPlan.unified ? uniDate : (finParse(c.date) ? c.date : today), size: !refi ? undefined : c.size === "same" ? "same" : c.size === "own" && +c.inst > 0 ? +c.inst : "max" }); }
+        if (myPlan.newLoan) out.push({ kind: "new", date: myPlan.unified ? uniDate : (finParse(myPlan.newLoan.date) ? myPlan.newLoan.date : today), size: "max" });
+        return out; }, [P, prof && prof.plan, today]);
+      const scen = useMemo(() => (P && actions.length ? finScenario(P, actions) : null), [P, actions]);
+      const planLine = useMemo(() => (scen ? finTimeline(scen.profile, today, 60) : null), [scen, today]);
       const S = useMemo(() => (P ? finState(P, date) : null), [P, date]);
       const best = useMemo(() => (P ? finBest(P, date, S) : null), [P, date, S]);
       const offers = useMemo(() => (P ? finOffers(P, date, S) : null), [P, date, S]);
@@ -146,6 +157,8 @@
       const flat = useMemo(() => (P && (+P.incomeGrowthPct || 0) !== 0 ? finTimeline({ ...P, incomeGrowthPct: 0 }, today, 60) : null), [P, today]);
       const plan = useMemo(() => (P && need.amount > 0 && finParse(need.by) ? finPlan(P, need.amount, need.by, today) : null), [P, need, today]);
       const warnings = useMemo(() => (P ? finWarnings(P, date, S) : []), [P, date, S]);
+      const S0 = useMemo(() => (P ? finState(P, today) : null), [P, today]);
+      const Sp = useMemo(() => (scen ? finState(scen.profile, date) : S), [scen, date, S]);
 
       if (!prof || !P) return (<div>{Header()}{Start()}</div>);
       function Header() { return (
@@ -163,7 +176,23 @@
       const growth = +P.incomeGrowthPct || 0, presets = [0, 2, 3, 5];
       const capAmt = S.income * S.capPct / 100;
       const nothing = best.total < 1, firstOpen = nothing ? timeline.find((r) => r.total > 1 && r.date > date) : null;
-      const chart = timeline.map((r, i) => ({ x: finDays(r.date), date: r.date, total: Math.round(r.total), cash: Math.round(r.cash), flat: flat && flat[i] && flat[i].date === r.date ? Math.round(flat[i].total) : undefined }));
+      const gotBy = (d) => (scen ? scen.steps.reduce((a, x) => a + (x.ok && x.date <= d ? x.cash : 0), 0) : 0);
+      const chart = timeline.map((r, i) => ({ x: finDays(r.date), date: r.date, total: Math.round(r.total), cash: Math.round(r.cash), flat: flat && flat[i] && flat[i].date === r.date ? Math.round(flat[i].total) : undefined,
+        mine: planLine && planLine[i] && planLine[i].date === r.date ? Math.round(gotBy(r.date) + planLine[i].cashOnly) : undefined }));
+      // the plan's controls
+      const setPlan = (patch) => setProf((p0) => ({ ...p0, plan: { ...(p0.plan || {}), ...patch } }));
+      const setCard = (id, patch) => setProf((p0) => { const pl = p0.plan || {}, cs = pl.cards || {}; return { ...p0, plan: { ...pl, cards: { ...cs, [id]: { kind: "keep", date: today, size: "max", ...(cs[id] || {}), ...patch } } } }; });
+      const ymOf = (d) => { const o = finParse(d); return o.y * 12 + o.m - 1; };
+      const moOf = (d) => Math.max(0, Math.min(60, ymOf(d) - ymOf(today)));
+      const dateOfMo = (k) => { if (k <= 0) return today; const q = ymOf(today) + k; return finColOf(Math.floor(q / 12), q % 12 + 1, P.collectionDay || 25); };
+      const planLoans = S0.loans.filter((l) => l.running), canRefi = (l) => l.type !== "mortgage" && l.canRefi !== false;
+      const unify = (on, d) => setProf((p0) => { const pl = p0.plan || {}, cs = { ...(pl.cards || {}) }; if (on) planLoans.filter(canRefi).forEach((l) => { cs[l.id] = { date: today, size: "max", ...(cs[l.id] || {}), kind: "refi" }; }); return { ...p0, plan: { ...pl, unified: on, unifiedDate: d || pl.unifiedDate || today, cards: cs } }; });
+      const useBest = () => { const d = myPlan.unified ? uniDate : date, b = finBest(P, d).cashOnly.personal, ids = b.refi.map((l) => String(l.id)), cs = {};
+        planLoans.forEach((l) => { cs[l.id] = { kind: ids.includes(String(l.id)) ? "refi" : "keep", date: d, size: "max" }; });
+        setPlan({ unified: true, unifiedDate: d, cards: cs, newLoan: b.parts.length > b.refi.length ? { date: d } : null }); };
+      const stepOf = (id) => (scen ? scen.steps.find((x) => String(x.loanId) === String(id)) : null);
+      const okSteps = scen ? scen.steps.filter((x) => x.ok) : [], lastStep = okSteps.length ? okSteps[okSteps.length - 1] : null;
+      const bestThen = lastStep ? finBest(P, lastStep.date).cashOnly.cash : 0;
       const events = timeline.filter((r) => r.events.length);
       const cal = timeline.filter((r) => r.date > today && r.date <= finAddMonths(today, 12));
 
@@ -230,6 +259,61 @@
 
             {warnings.length > 0 && <section className="box"><div className="h2">Watch out</div>{warnings.map((w, i) => <div key={i} className="warn">{w}</div>)}</section>}
 
+            {/* ---------- my plan: each loan on its own, or all on one date ---------- */}
+            <section className="box" id="myplan">
+              <div className="h2">My plan: what to do with each loan, and when</div>
+              <p className="lead">Set each loan on its own, or put every refinance on one date. Each step goes through the bank's tests on its date, in order, so an earlier step changes what a later one can get.</p>
+              <div className="no-print" style={{ background: "#F4EEDF", border: "1px solid #E3D6B8", borderRadius: 10, padding: "10px 12px", marginTop: 10 }}>
+                <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13.5, fontWeight: 600, cursor: "pointer" }}><input type="checkbox" id="unified" checked={!!myPlan.unified} onChange={(e) => unify(e.target.checked, myPlan.unified ? uniDate : date)} />Refinance them all on one date</label>
+                {myPlan.unified && <div style={{ display: "grid", gridTemplateColumns: "minmax(140px, 1fr) auto", gap: 12, alignItems: "center", marginTop: 6 }}>
+                  <input type="range" aria-label="The one date, months from today" min={0} max={60} step={1} value={moOf(uniDate)} onChange={(e) => setPlan({ unifiedDate: dateOfMo(+e.target.value) })} />
+                  <b className="mono" id="uni-date" style={{ fontSize: 13 }}>{uniDate === today ? "today" : fD(uniDate)}</b>
+                </div>}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                  <button className="btn small" onClick={useBest}>Use the tool's best mix for {fD(myPlan.unified ? uniDate : date)}</button>
+                  {finFirstUnified(P, today) && <button className="btn small" onClick={() => unify(true, finFirstUnified(P, today))}>First date all can be refinanced ({fD(finFirstUnified(P, today))})</button>}
+                  {!myPlan.newLoan && <button className="btn small" onClick={() => setPlan({ newLoan: { date: myPlan.unified ? uniDate : date } })}>+ A new personal loan</button>}
+                  {(actions.length > 0 || myPlan.unified) && <button className="btn small" onClick={() => set("plan", null)}>Clear my plan</button>}
+                </div>
+              </div>
+              <div className="grid3" style={{ marginTop: 12 }}>
+                {planLoans.map((l) => { const c = { kind: "keep", date: today, size: "max", ...(cards[l.id] || {}) }, st = stepOf(l.id), refi = c.kind === "refi", locked = refi && !!myPlan.unified, d = locked ? uniDate : c.date;
+                  return <div key={l.id} className="offer plan-card" data-loan={l.name} style={{ borderLeftColor: c.kind === "keep" ? "#9C9381" : st && st.ok ? K.pos : K.neg }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}><b style={{ fontSize: 14 }}>{l.name}</b><span className="mono" style={{ fontSize: 12, color: K.sub }}>{fK(l.bal)} · {fN(l.inst)}/mo</span></div>
+                    <div className="no-print" style={{ margin: "8px 0" }}><Seg label={`${l.name}: what to do`} value={c.kind} onChange={(v) => setCard(l.id, { kind: v })} options={canRefi(l) ? [["keep", "Keep"], ["refi", "Refinance"], ["settle", "Settle"]] : [["keep", "Keep"], ["settle", "Settle"]]} /></div>
+                    {c.kind !== "keep" && <>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}><span>When</span><b className="mono">{d === today ? "today" : fD(d)}{locked ? " · the one date" : ""}</b></div>
+                      <input className="no-print" type="range" aria-label={`${l.name}: when, months from today`} min={0} max={60} step={1} disabled={locked} value={moOf(d)} onChange={(e) => setCard(l.id, { date: dateOfMo(+e.target.value) })} style={{ opacity: locked ? 0.45 : 1 }} />
+                      {refi && <div className="no-print" style={{ margin: "4px 0 6px" }}><Seg label={`${l.name}: how much`} value={c.size === "own" || c.size === "same" ? c.size : "max"} onChange={(v) => setCard(l.id, { size: v, ...(v === "own" && st && st.ok ? { inst: Math.round((st.minInst + st.maxInst) / 2) } : {}) })} options={[["max", "Maximum"], ["same", "Same instalment"], ["own", "My own"]]} /></div>}
+                      {refi && c.size === "own" && st && st.ok && <><div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}><span>New instalment</span><b className="mono">{fN(st.instNew)}/mo</b></div>
+                        <input className="no-print" type="range" aria-label={`${l.name}: new instalment`} min={Math.ceil(st.minInst)} max={Math.floor(st.maxInst)} step={50} value={Math.min(st.maxInst, Math.max(st.minInst, +c.inst || st.instNew))} onChange={(e) => setCard(l.id, { inst: +e.target.value })} /></>}
+                      {st && (st.ok ? <div className="plan-result" style={{ fontSize: 12.5, lineHeight: 1.5, marginTop: 4 }}>
+                          {refi ? <><div><span className="mono" style={{ fontSize: 17, fontWeight: 700, color: K.pos }}>{fN(st.cash)}</span> in your hand</div>
+                            <div style={{ color: K.sub }}>new loan {fK(st.amount)} clears {fK(st.payoff)} (fee {fN(st.fee)}) · instalment {fN(st.instOld)} → {fN(st.instNew)} · ends {fD(st.endDate)} · costs {fK(st.extraProfit)} more profit</div></>
+                            : <><div><span className="mono" style={{ fontSize: 17, fontWeight: 700, color: K.neg }}>−{fN(-st.cash)}</span> from your cash</div><div style={{ color: K.sub }}>fee {fN(st.fee)} · frees {fN(st.instOld)}/mo{st.extraProfit < 0 ? ` · saves ${fK(-st.extraProfit)} of profit` : ""}</div></>}
+                        </div>
+                        : <div className="plan-result" style={{ fontSize: 12.5, lineHeight: 1.5, marginTop: 4, color: K.neg }}>Not possible then: {st.why}.{st.firstDate && <> <button className="lnk no-print" onClick={() => (locked ? setPlan({ unifiedDate: st.firstDate }) : setCard(l.id, { date: st.firstDate }))}>Use the first possible date, {fD(st.firstDate)}</button></>}</div>)}
+                    </>}
+                    {c.kind === "keep" && <div className="note" style={{ marginTop: 0 }}>Runs to {fD(l.endDate)}{l.refiFrom ? ` · may be refinanced from ${fD(l.refiFrom)}` : ""}.</div>}
+                  </div>; })}
+                {myPlan.newLoan && (() => { const st = scen ? scen.steps.find((x) => x.kind === "new") : null, d = myPlan.unified ? uniDate : (finParse(myPlan.newLoan.date) ? myPlan.newLoan.date : today); return <div className="offer plan-card" style={{ borderLeftColor: st && st.ok ? K.pos : K.neg }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><b style={{ fontSize: 14 }}>A new personal loan</b><button className="lnk no-print" onClick={() => setPlan({ newLoan: null })}>remove</button></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, marginTop: 8 }}><span>When</span><b className="mono">{d === today ? "today" : fD(d)}{myPlan.unified ? " · the one date" : ""}</b></div>
+                  <input className="no-print" type="range" aria-label="New personal loan: when, months from today" min={0} max={60} step={1} disabled={!!myPlan.unified} value={moOf(d)} onChange={(e) => setPlan({ newLoan: { date: dateOfMo(+e.target.value) } })} style={{ opacity: myPlan.unified ? 0.45 : 1 }} />
+                  {st && (st.ok ? <div style={{ fontSize: 12.5, lineHeight: 1.5 }}><div><span className="mono" style={{ fontSize: 17, fontWeight: 700, color: K.pos }}>{fN(st.cash)}</span> in your hand</div><div style={{ color: K.sub }}>instalment {fN(st.instNew)} · ends {fD(st.endDate)} · costs {fK(st.extraProfit)} of profit</div></div> : <div style={{ fontSize: 12.5, color: K.neg }}>Not possible then: {st.why}.</div>)}
+                </div>; })()}
+              </div>
+              {scen ? <div id="plan-sum" style={{ marginTop: 14 }}>
+                <div className="grid3">
+                  <Stat k="Cash my plan puts in my hand" v={fN(scen.cashIn)} tone={K.pos} s={scen.cashOut > 1 ? `after paying ${fK(scen.cashOut)} from my cash to settle: net ${fK(scen.net)}` : okSteps.length ? `${okSteps.length} step${okSteps.length === 1 ? "" : "s"}, the last on ${fD(lastStep.date)}` : "no step is possible as set"} />
+                  <Stat k="Instalments after the last step" v={lastStep ? `${fN(lastStep.instAfter)}/mo` : "—"} s={lastStep ? `${lastStep.instPctAfter.toFixed(0)}% of income · now ${fN(S0.inst)} (${S0.instPct.toFixed(0)}%) · you then owe ${fK(lastStep.debtAfter)}` : ""} />
+                  <Stat k="Extra profit the plan costs" v={fK(scen.extraProfit)} s={lastStep ? `the most cash possible in one go on ${fD(lastStep.date)}: ${fK(bestThen)}` : ""} />
+                </div>
+                <div className="scroll-x" style={{ marginTop: 10 }}><table className="t" id="plan-steps"><thead><tr><th>Date</th><th>Step</th><th className="v">New loan</th><th className="v">Clears</th><th className="v">Cash to you</th><th className="v">Instalments after</th></tr></thead>
+                  <tbody>{scen.steps.map((x, i) => <tr key={i} style={{ color: x.ok ? K.text : K.neg }}><td><button className="lnk" onClick={() => setDate(x.date)}>{fD(x.date)}</button></td><td>{x.kind === "refi" ? `Refinance ${x.name}` : x.kind === "settle" ? `Settle ${x.name} from cash` : "New personal loan"}{!x.ok && <div className="n" style={{ color: K.neg }}>not possible: {x.why}</div>}</td><td className="v">{x.ok && x.amount ? fN(x.amount) : ""}</td><td className="v">{x.ok && x.payoff ? fN(x.payoff) : ""}</td><td className="v">{x.ok ? fN(x.cash) : ""}</td><td className="v">{x.ok ? `${fN(x.instAfter)} · ${x.instPctAfter.toFixed(0)}%` : ""}</td></tr>)}</tbody></table></div>
+              </div> : <div className="note">No step set yet: every loan is kept. Choose Refinance or Settle on a loan, or tick "Refinance them all on one date".</div>}
+            </section>
+
             {/* ---------- the timeline ---------- */}
             <section className="box">
               <div className="h2">Your borrowing power over the next five years</div>
@@ -242,6 +326,8 @@
                 <Line type="stepAfter" dataKey="total" name="Total you can borrow" stroke="#0E1A2B" strokeWidth={2} dot={false} isAnimationActive={false} />
                 <Line type="stepAfter" dataKey="cash" name="Cash in your hand" stroke="#276B55" strokeWidth={2} dot={false} isAnimationActive={false} />
                 {flat && <Line type="stepAfter" dataKey="flat" name="Total, with no income growth" stroke="#9C9381" strokeDasharray="5 4" dot={false} isAnimationActive={false} />}
+                {scen && <Line type="stepAfter" dataKey="mine" name="With my plan: cash received + still available" stroke="#A24FB8" strokeWidth={2} dot={false} isAnimationActive={false} />}
+                {okSteps.map((x, i) => <ReferenceLine key={i} x={finDays(x.date)} stroke="#A24FB8" strokeDasharray="2 3" />)}
                 <ReferenceLine x={finDays(date)} stroke="#B0823A" strokeWidth={2} />
               </LineChart></ResponsiveContainer></div>
               <div className="note no-print">Click the chart to move the date. The line steps on the 25th (a collection lowers what a refinance must clear), when a loan ends, when a loan may first be refinanced, and when your income changes.</div>
@@ -251,17 +337,17 @@
 
             {/* ---------- your loans ---------- */}
             <section className="box">
-              <div className="h2">Your loans on {fD(date)}</div>
+              <div className="h2">Your loans on {fD(date)}{scen ? <span style={{ fontWeight: 400, fontSize: 13, color: K.sub }}> · with my plan</span> : null}</div>
               <div className="scroll-x"><table className="t" id="loans" style={{ minWidth: 860 }}>
                 <thead><tr><th>Loan</th><th className="v">Balance</th><th className="v">Instalment</th><th className="v">Months left</th><th>Ends</th><th className="v">To settle today</th><th style={{ minWidth: 250 }}>Keep or settle?</th></tr></thead>
-                <tbody>{S.loans.map((l) => { const a = advice.find((x) => String(x.id) === String(l.id)), V = a ? VERDICT[a.verdict] : null; return <tr key={l.id}>
+                <tbody>{Sp.loans.map((l) => { const a = advice.find((x) => String(x.id) === String(l.id)), V = a ? VERDICT[a.verdict] : null; return <tr key={l.id}>
                   <td><b>{l.name}</b><div className="n">{l.type === "mortgage" ? "mortgage" : "personal"} · {l.rate.toFixed(2)}% APR{l.running && l.refiFrom ? ` · may be refinanced from ${fD(l.refiFrom)}` : ""}</div></td>
                   {l.running ? <><td className="v">{fN(l.bal)}</td><td className="v">{fN(l.inst)}</td><td className="v">{l.left}</td><td>{fD(l.endDate)}<div className="n">next collection {fD(l.nextCol)}</div></td><td className="v">{fN(l.settleCost)}<div className="n">fee {fN(l.fee + l.accrued)}</div></td>
                     <td>{V && <span className="pill" style={{ background: V[1] }}>{V[0]}</span>}{a && <div className="n" style={{ marginTop: 4 }}>{a.why}</div>}{a && a.unlock && <div className="n"><b>Settling it today</b> costs {fK(a.unlock.cost)} and frees {fN(a.unlock.instFreed)}/mo: {a.unlock.extraCash > 1 ? `you could then borrow ${fK(a.unlock.extraCash)} more in cash${a.unlock.net > 1 ? ` (${fK(a.unlock.net)} more than it costs)` : ""}` : "it opens no extra borrowing"}.</div>}</td></>
-                    : <td colSpan={6} style={{ color: K.sub }}>{l.notYet ? "not started yet" : l.settled ? `settled on ${fD(l.settledOn)} (what-if)` : `ended ${fD(l.endDate)}`}</td>}
+                    : <td colSpan={6} style={{ color: K.sub }}>{l.notYet ? "not started yet" : l.settled ? `cleared on ${fD(l.settledOn)} by my plan` : `ended ${fD(l.endDate)}`}</td>}
                 </tr>; })}
-                {S.loans.length === 0 && <tr><td colSpan={7} style={{ color: K.sub }}>No loans. Add one below.</td></tr>}
-                <tr className="tot"><td>All loans</td><td className="v">{fN(S.debt)}</td><td className="v">{fN(S.inst)}</td><td colSpan={4} style={{ fontWeight: 400, color: K.sub }}>{S.instPct.toFixed(0)}% of income · the limit is {S.capPct}% ({fN(capAmt)}) · room left {fN(S.totalRoom)}/mo</td></tr></tbody>
+                {Sp.loans.length === 0 && <tr><td colSpan={7} style={{ color: K.sub }}>No loans. Add one below.</td></tr>}
+                <tr className="tot"><td>All loans</td><td className="v">{fN(Sp.debt)}</td><td className="v">{fN(Sp.inst)}</td><td colSpan={4} style={{ fontWeight: 400, color: K.sub }}>{Sp.instPct.toFixed(0)}% of income · the limit is {Sp.capPct}% ({fN(capAmt)}) · room left {fN(Sp.totalRoom)}/mo</td></tr></tbody>
               </table></div>
             </section>
 
@@ -305,7 +391,7 @@
                   </div>
                 </div>
                 <div className="scroll-x" style={{ marginTop: 12 }}><table className="t" id="loans-edit" style={{ minWidth: 900 }}>
-                  <thead><tr><th>Loan</th><th>Type</th><th className="v">Balance</th><th className="v">Instalment</th><th className="v">Months left</th><th className="v">Rate (APR %)</th><th className="v">Months since it started</th><th>May be refinanced</th><th>What if: settle it on</th><th></th></tr></thead>
+                  <thead><tr><th>Loan</th><th>Type</th><th className="v">Balance</th><th className="v">Instalment</th><th className="v">Months left</th><th className="v">Rate (APR %)</th><th className="v">Months since it started</th><th>May be refinanced</th><th></th></tr></thead>
                   <tbody>{(prof.loans || []).map((l, i) => <tr key={i}>
                     <td><input type="text" aria-label={`Loan ${i + 1} name`} value={l.name || ""} onChange={(e) => setLoan(i, "name", e.target.value)} style={{ width: 120 }} /></td>
                     <td><select aria-label={`Loan ${i + 1} type`} value={l.type === "mortgage" ? "mortgage" : "personal"} onChange={(e) => setLoan(i, "type", e.target.value)}><option value="personal">Personal</option><option value="mortgage">Mortgage</option></select></td>
@@ -315,11 +401,10 @@
                     <td className="v"><NumIn label={`Loan ${i + 1} rate`} v={l.rate} dec on={(v) => setLoan(i, "rate", v || 0)} w={64} /></td>
                     <td className="v"><NumIn label={`Loan ${i + 1} age`} v={l.ageMonths} on={(v) => setLoan(i, "ageMonths", v == null ? null : Math.round(v))} w={56} placeholder="—" /></td>
                     <td><input type="checkbox" aria-label={`Loan ${i + 1} may be refinanced`} checked={l.canRefi !== false} onChange={(e) => setLoan(i, "canRefi", e.target.checked)} /></td>
-                    <td><input type="date" aria-label={`Loan ${i + 1} settle on`} value={l.settleDate || ""} onChange={(e) => setLoan(i, "settleDate", e.target.value || null)} /></td>
                     <td><button className="lnk" onClick={() => set("loans", prof.loans.filter((_, j) => j !== i))}>remove</button></td>
                   </tr>)}</tbody></table></div>
                 <button className="btn small" style={{ marginTop: 8 }} onClick={() => set("loans", [...(prof.loans || []), { id: Date.now(), name: `Loan ${(prof.loans || []).length + 1}`, type: "personal", balance: 100000, installment: 3000, monthsLeft: 36, rate: 6, ageMonths: 0, asOf: today }])}>+ Add a loan (or one you plan to take)</button>
-                <div className="note">Balances are stated on the "as of" date and rolled to any date by the collection day. "Months since it started" decides when a loan may first be refinanced; leave it empty if it is older than the minimum. A settle date is a what-if: from that day the loan is gone from the limits.</div>
+                <div className="note">Balances are stated on the "as of" date and rolled to any date by the collection day. "Months since it started" decides when a loan may first be refinanced; leave it empty if it is older than the minimum. To refinance or settle a loan on a date, use My plan above.</div>
               </details>
             </section>
 
