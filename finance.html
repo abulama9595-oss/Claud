@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Borrowing power · What can I borrow, on any date?</title>
+  <script src="vendor/react.js"></script>
+  <script src="vendor/react-dom.js"></script>
+  <script src="vendor/babel.js"></script>
+  <script src="vendor/prop-types.js"></script>
+  <script src="vendor/recharts.js"></script>
+  <!-- the real-estate engine (the shared bank rules), then the borrowing-power engine (tests/fin/) -->
+  <script src="engine.js?v=49f90b7b1c"></script>
+  <script src="re2-engine.js?v=49f90b7b1c"></script>
+  <script src="re2-ui.js?v=49f90b7b1c"></script>
+  <script src="fin-engine.js?v=0719f59a99"></script>
+  <style>
+    :root { --bg: #F1EDE4; --paper: #FBFAF6; --ink: #0E1A2B; --text: #1B2733; --sub: #56616C; --brass: #B0823A; --brassTx: #8A6427; --pos: #276B55; --neg: #A33D29; --line: #DBD4C5; --lineIn: #9C9381; }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; overflow-x: hidden; }
+    button { font-family: inherit; }
+    .mono { font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; }
+    input[type=text], input[type=number], input[type=date], input[type=month], select { font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--lineIn); border-radius: 6px; background: #fff; color: var(--text); min-height: 32px; min-width: 0; }
+    input[type=checkbox] { width: 18px; height: 18px; accent-color: #0E1A2B; flex: none; }
+    :focus-visible { outline: 2px solid #2F6DB5; outline-offset: 2px; }
+    input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; width: 100%; height: 24px; cursor: pointer; }
+    input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: #CFC6B4; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; margin-top: -6px; background: #8A6427; border: 2px solid #fff; box-shadow: 0 0 0 1px #8A6427; }
+    input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: #CFC6B4; }
+    input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #8A6427; border: 2px solid #fff; }
+    .hdr { background: #0E1A2B; color: #ECE4D3; }
+    .hdr-in { max-width: 1240px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .hdr a { color: #D9B36A; }
+    .hbtn { background: transparent; color: #ECE4D3; border: 1px solid #3A4B62; border-radius: 7px; padding: 6px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; min-height: 32px; }
+    .hbtn.gold { background: #B0823A; border-color: #B0823A; color: #0E1A2B; }
+    .datebar { position: sticky; top: 0; z-index: 30; background: rgba(241,237,228,.97); border-bottom: 1px solid var(--line); }
+    .datebar-in { max-width: 1240px; margin: 0 auto; padding: 8px 20px; display: grid; grid-template-columns: auto minmax(120px, 1fr) auto; gap: 8px 16px; align-items: center; }
+    @media (max-width: 820px) { .datebar-in { grid-template-columns: 1fr; padding: 8px 14px; } input[type=text], input[type=number], input[type=date], input[type=month], select { font-size: 16px !important; } }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 16px 20px 60px; }
+    @media (max-width: 820px) { .wrap { padding: 12px 14px 48px; } }
+    .box { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0; margin-top: 14px; }
+    .h1 { font-size: 21px; font-weight: 700; margin: 2px 0 6px; line-height: 1.3; }
+    .h2 { font-size: 15px; font-weight: 700; margin: 0 0 10px; }
+    .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--brassTx); }
+    .lead { font-size: 13.5px; color: var(--sub); line-height: 1.55; max-width: 820px; }
+    .note { font-size: 12px; color: var(--sub); line-height: 1.5; margin-top: 8px; }
+    .lbl { font-size: 13px; font-weight: 500; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px 20px; }
+    .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+    .seg { display: inline-flex; border: 1px solid var(--lineIn); border-radius: 8px; overflow: hidden; background: #fff; flex-wrap: wrap; }
+    .seg button { border: none; background: transparent; padding: 5px 10px; font-size: 12.5px; font-weight: 600; color: var(--sub); cursor: pointer; min-height: 30px; }
+    .seg button.on { background: #0E1A2B; color: #fff; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; border: 1px solid var(--lineIn); background: #fff; color: var(--text); padding: 7px 13px; font-size: 13px; font-weight: 600; cursor: pointer; min-height: 36px; }
+    .btn.gold { background: #B0823A; border-color: #B0823A; color: #0E1A2B; }
+    .btn.ink { background: #0E1A2B; border-color: #0E1A2B; color: #fff; }
+    .btn.small { padding: 4px 10px; font-size: 12.5px; min-height: 30px; }
+    .lnk { background: none; border: none; color: var(--brassTx); font-weight: 600; font-size: 12.5px; cursor: pointer; padding: 2px; text-decoration: underline; text-underline-offset: 2px; }
+    table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.t td, table.t th { padding: 6px 8px; border-bottom: 1px dotted var(--line); text-align: left; vertical-align: top; }
+    table.t th { font-size: 12px; color: var(--sub); font-weight: 700; white-space: nowrap; }
+    table.t td.v, table.t th.v { text-align: right; font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 12.5px; white-space: nowrap; }
+    table.t tr.tot td { font-weight: 700; border-top: 1px solid var(--ink); border-bottom: none; }
+    table.t .n { font-size: 11.5px; color: var(--sub); margin-top: 1px; line-height: 1.4; }
+    .scroll-x { overflow-x: auto; }
+    .big { font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+    .stat { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+    .stat .k { font-size: 12px; color: var(--sub); }
+    .stat .v { font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 17px; font-weight: 700; margin-top: 2px; }
+    .stat .s { font-size: 11.5px; color: var(--sub); margin-top: 2px; line-height: 1.4; }
+    .offer { background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--lineIn); border-radius: 10px; padding: 12px 14px; }
+    .offer .amt { font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 20px; font-weight: 700; }
+    .warn { font-size: 12.5px; line-height: 1.5; padding: 5px 0 5px 22px; position: relative; }
+    .warn::before { content: "!"; position: absolute; left: 4px; top: 6px; width: 14px; height: 14px; border-radius: 50%; background: #B0823A; color: #fff; font-size: 10px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+    .pill { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 3px 8px; border-radius: 999px; color: #fff; white-space: nowrap; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; flex-wrap: wrap; }
+    details.fold > summary { cursor: pointer; font-size: 15px; font-weight: 700; list-style: none; display: flex; align-items: center; gap: 8px; }
+    details.fold > summary::-webkit-details-marker { display: none; }
+    details.fold > summary::before { content: "▸"; color: var(--brassTx); }
+    details.fold[open] > summary::before { content: "▾"; }
+    details.fold > summary span { font-size: 12.5px; font-weight: 400; color: var(--sub); }
+    .print-only { display: none; }
+    @media print { body { background: #fff; } .hdr, .datebar, .no-print { display: none !important; } .wrap { padding: 0; } .box { border: none; padding: 6px 0; break-inside: avoid; } .print-only { display: block; } @page { margin: 12mm; } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel" data-presets="react">
+    const { useState, useMemo, useEffect } = React;
+    const { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, ReferenceLine, CartesianGrid, Legend } = Recharts;
+    const K = { text: "#1B2733", sub: "#56616C", brass: "#B0823A", brassTx: "#8A6427", pos: "#276B55", neg: "#A33D29", line: "#DBD4C5", ink: "#0E1A2B", blue: "#2F6DB5" };
+    const fN = (n) => n == null || !isFinite(n) ? "—" : (Math.round(n) < 0 ? "−" : "") + Math.abs(Math.round(n)).toLocaleString("en-US");
+    const fK = (n) => { if (n == null || !isFinite(n)) return "—"; const a = Math.abs(n), s = n < 0 ? "−" : ""; return a >= 1e6 ? `${s}${(a / 1e6).toFixed(2)}M` : a >= 1e4 ? `${s}${Math.round(a / 1e3)}K` : `${s}${Math.round(a).toLocaleString("en-US")}`; };
+    const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const fD = (s) => { const o = finParse(s); return o ? `${o.d} ${MON[o.m - 1]} ${o.y}` : "—"; };
+    const LS = { cur: "fin_current", list: "fin_scenarios", name: "fin_current_name" };
+    const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+    const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+    const VERDICT = { keep: ["Keep", K.pos], settleCash: ["Settle from cash", K.neg], buyout: ["Let a bank buy it out", K.blue], room: ["Keep (settle only to make room)", K.brassTx] };
+
+    function NumIn({ v, on, label, w, dec, placeholder }) {
+      const [t, setT] = useState(null);
+      const show = v == null || v === "" ? "" : dec ? String(+(+v).toFixed(2)) : Math.round(v).toLocaleString("en-US");
+      const commit = () => { if (t == null) return; const s = t.trim(); if (s === "") on(null); else { const n = parseFloat(s.replace(/[^0-9.\-]/g, "")); if (!isNaN(n)) on(n); } setT(null); };
+      return <input type="text" inputMode="decimal" aria-label={label} placeholder={placeholder} value={t != null ? t : show} onChange={(e) => setT(e.target.value)} onFocus={() => setT(v == null ? "" : String(+(+v).toFixed(4)))} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") e.target.blur(); }} style={{ width: w || 96, textAlign: "right", fontFamily: MONO, fontSize: 12.5 }} />;
+    }
+    const Seg = ({ value, options, onChange, label }) => <div className="seg" role="group" aria-label={label}>{options.map(([k, l]) => <button key={String(k)} className={value === k ? "on" : ""} aria-pressed={value === k} onClick={() => onChange(k)}>{l}</button>)}</div>;
+    const Stat = ({ k, v, s, tone }) => <div className="stat"><div className="k">{k}</div><div className="v" style={{ color: tone || K.text }}>{v}</div>{s && <div className="s">{s}</div>}</div>;
+    const Rule = ({ label, children, hint }) => <div className="row"><label className="lbl">{label}{hint && <div style={{ fontSize: 11.5, color: K.sub, fontWeight: 400 }}>{hint}</div>}</label><span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12.5, color: K.sub }}>{children}</span></div>;
+
+    function App() {
+      const today = useMemo(() => finToday(), []);
+      const [prof, setProf] = useState(() => load(LS.cur, null));
+      const [name, setName] = useState(() => { try { return localStorage.getItem(LS.name) || ""; } catch (e) { return ""; } });
+      const [list, setList] = useState(() => load(LS.list, {}));
+      const [date, setDate] = useState(today);
+      const [flash, setFlash] = useState("");
+      const [need, setNeed] = useState({ amount: 500000, by: finAddMonths(today, 6) });
+      useEffect(() => { if (prof) store(LS.cur, prof); }, [prof]);
+      useEffect(() => { try { name ? localStorage.setItem(LS.name, name) : localStorage.removeItem(LS.name); } catch (e) {} }, [name]);
+      const say = (t) => { setFlash(t); setTimeout(() => setFlash(""), 2600); };
+
+      // ---------- start: bring your numbers from the real-estate tool ----------
+      const reSaved = useMemo(() => load("re2_scenarios", {}) || {}, []), reCur = useMemo(() => load("re2_current", null), []);
+      const importRe = (inp, nm) => { let x = inp; try { x = mergeRE(inp); } catch (e) {} setProf(finImport({ ...x, asOf: inp.asOf }, today)); setName(nm || ""); setDate(today); say("Brought in — check the figures below"); };
+      const sample = () => { setProf({ ...FIN_BASE, asOf: finLastCol(today, 25), income: 30000, loans: [{ id: 1, name: "Loan 1", type: "personal", balance: 200000, installment: 6000, monthsLeft: 36, rate: 6, ageMonths: 24 }], properties: [] }); setName(""); };
+      const Start = () => (
+        <div className="wrap"><div className="box">
+          <div className="eyebrow">Start</div><div className="h1">Bring your numbers in</div>
+          <p className="lead">This tool starts from your income and loans in the real-estate tool. Pick the scenario that is you; its loans are brought to today's date with instalments collected on the 25th. You can correct anything afterwards, and nothing leaves your account.</p>
+          <div style={{ display: "grid", gap: 8, marginTop: 14, maxWidth: 560 }}>
+            {reCur && <button className="btn" onClick={() => importRe(reCur, "")}>The real-estate tool's current working copy<span style={{ color: K.sub, fontWeight: 400 }}> · {(reCur.existingLoans || []).length} loan(s)</span></button>}
+            {Object.entries(reSaved).map(([n, s]) => <button key={n} className="btn" onClick={() => importRe(s.inp, n)}>{n}<span style={{ color: K.sub, fontWeight: 400 }}> · {((s.inp || {}).existingLoans || []).length} loan(s)</span></button>)}
+            {Object.keys(list).map((n) => <button key={"f" + n} className="btn" onClick={() => { setProf(list[n].inp); setName(n); }}>{n}<span style={{ color: K.sub, fontWeight: 400 }}> · saved here</span></button>)}
+            <button className="btn" onClick={sample}>Start from an example and type my own</button>
+          </div>
+          {!reCur && Object.keys(reSaved).length === 0 && <div className="note">No real-estate scenario was found in this browser or account. Start from the example and enter your income and loans.</div>}
+        </div></div>
+      );
+
+      const P = useMemo(() => (prof ? finMerge(prof) : null), [prof]);
+      const S = useMemo(() => (P ? finState(P, date) : null), [P, date]);
+      const best = useMemo(() => (P ? finBest(P, date, S) : null), [P, date, S]);
+      const offers = useMemo(() => (P ? finOffers(P, date, S) : null), [P, date, S]);
+      const advice = useMemo(() => (P ? finAdvice(P, date) : []), [P, date]);
+      const timeline = useMemo(() => (P ? finTimeline(P, today, 60) : []), [P, today]);
+      const flat = useMemo(() => (P && (+P.incomeGrowthPct || 0) !== 0 ? finTimeline({ ...P, incomeGrowthPct: 0 }, today, 60) : null), [P, today]);
+      const plan = useMemo(() => (P && need.amount > 0 && finParse(need.by) ? finPlan(P, need.amount, need.by, today) : null), [P, need, today]);
+      const warnings = useMemo(() => (P ? finWarnings(P, date, S) : []), [P, date, S]);
+
+      if (!prof || !P) return (<div>{Header()}{Start()}</div>);
+      function Header() { return (
+        <header className="hdr"><div className="hdr-in">
+          <div style={{ flex: 1, minWidth: 200 }}><div style={{ fontWeight: 700, fontSize: 15 }}>Borrowing power{name ? <span style={{ fontWeight: 400, color: "#C8D3DF" }}> · {name}</span> : null}</div><div style={{ fontSize: 12, color: "#C8D3DF" }}><a href="index.html">All models</a> · <a href="realestate-v2.html">Real-estate tool</a> · Riyadh · SAR</div></div>
+          {flash && <span style={{ fontSize: 12.5, color: "#D9B36A" }}>{flash}</span>}
+          {prof && <><button className="hbtn" onClick={() => { if (confirm("Replace the figures here with a fresh copy from the real-estate tool or another saved profile?")) { setProf(null); try { localStorage.removeItem(LS.cur); } catch (e) {} } }}>Bring in again</button>
+            <button className="hbtn" onClick={() => window.print()}>Print / PDF</button>
+            <button className="hbtn gold" onClick={() => { const n = (prompt("Save this profile as", name || "My finances") || "").trim(); if (!n) return; const next = { ...list, [n]: { inp: prof, savedAt: new Date().toISOString() } }; setList(next); store(LS.list, next); setName(n); say(`Saved “${n}”`); }}>Save</button></>}
+        </div></header>); }
+
+      const set = (k, v) => setProf((s) => ({ ...s, [k]: v }));
+      const setLoan = (i, k, v) => setProf((s) => ({ ...s, loans: s.loans.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
+      const months = Math.max(0, Math.min(60, Math.round((finDays(date) - finDays(today)) / 30.44)));
+      const growth = +P.incomeGrowthPct || 0, presets = [0, 2, 3, 5];
+      const capAmt = S.income * S.capPct / 100;
+      const nothing = best.total < 1, firstOpen = nothing ? timeline.find((r) => r.total > 1 && r.date > date) : null;
+      const chart = timeline.map((r, i) => ({ x: finDays(r.date), date: r.date, total: Math.round(r.total), cash: Math.round(r.cash), flat: flat && flat[i] && flat[i].date === r.date ? Math.round(flat[i].total) : undefined }));
+      const events = timeline.filter((r) => r.events.length);
+      const cal = timeline.filter((r) => r.date > today && r.date <= finAddMonths(today, 12));
+
+      return (
+        <div>
+          {Header()}
+          <div className="datebar no-print"><div className="datebar-in">
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <label className="lbl" htmlFor="d">On</label>
+              <input id="d" type="date" aria-label="Date" value={date} min={finAddMonths(today, -12)} max={finAddMonths(today, 120)} onChange={(e) => { if (finParse(e.target.value)) setDate(e.target.value); }} />
+              <button className="btn small" onClick={() => setDate(today)}>Today</button>
+              <button className="btn small" title="The next collection day" onClick={() => setDate(finNextCol(date, P.collectionDay))}>Next 25th →</button>
+            </div>
+            <input type="range" aria-label="Months from today" min={0} max={60} step={1} value={months} onChange={(e) => setDate(+e.target.value === 0 ? today : finAddMonths(today, +e.target.value))} />
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <span className="lbl">Income growth</span>
+              <Seg label="Income growth a year" value={presets.includes(growth) ? growth : "own"} onChange={(v) => set("incomeGrowthPct", v === "own" ? (presets.includes(growth) ? 4 : growth) : v)} options={[...presets.map((g) => [g, `${g}%`]), ["own", "Own"]]} />
+              {!presets.includes(growth) && <><NumIn label="Own income growth" v={growth} dec w={56} on={(v) => set("incomeGrowthPct", v || 0)} /><span style={{ fontSize: 12, color: K.sub }}>%/yr</span></>}
+            </div>
+          </div></div>
+
+          <div className="wrap">
+            <div className="print-only"><div className="eyebrow">Borrowing power</div><div className="h1">{name || "My finances"} · {fD(date)}</div></div>
+            {/* ---------- the answer ---------- */}
+            <section className="box" style={{ borderLeft: `6px solid ${nothing ? K.neg : K.pos}`, marginTop: 0 }}>
+              <div className="eyebrow">{date === today ? "Today" : months > 0 ? `In ${months} month${months === 1 ? "" : "s"}` : "On"} · {fD(date)}</div>
+              <div style={{ display: "flex", gap: "8px 28px", alignItems: "flex-end", flexWrap: "wrap", marginTop: 6 }}>
+                <div><div style={{ fontSize: 13, color: K.sub }}>Total you can borrow</div><div className="big" id="total" style={{ color: nothing ? K.neg : K.text }}>{fN(best.total)}</div></div>
+                <div><div style={{ fontSize: 13, color: K.sub }}>Cash in your hand</div><div className="big" id="cash" style={{ fontSize: 26, color: K.pos }}>{fN(best.cash)}</div></div>
+                {best.replaces > 1 && <div><div style={{ fontSize: 13, color: K.sub }}>Only replaces old loans</div><div className="big" style={{ fontSize: 20, color: K.sub }}>{fN(best.replaces)}</div></div>}
+                {best.toSeller > 1 && <div><div style={{ fontSize: 13, color: K.sub }}>Paid to the seller (mortgage)</div><div className="big" style={{ fontSize: 20, color: K.sub }}>{fN(best.toSeller)}</div></div>}
+              </div>
+              <p className="lead" style={{ marginTop: 10 }}>
+                {nothing ? <>Nothing is available on this date: {offers.personal.limitedBy}.{firstOpen ? <> The first date something opens is <button className="lnk" style={{ fontSize: 13.5 }} onClick={() => setDate(firstOpen.date)}>{fD(firstOpen.date)}</button> ({fK(firstOpen.total)}{firstOpen.events.length ? `: ${firstOpen.events.join(", ")}` : ""}).</> : " Nothing opens in the next five years with these figures."}</>
+                  : <>How: {[best.personal.refi.length ? `refinance ${best.personal.refi.map((l) => l.name).join(" and ")} (top-up with its bank, or a buy-out)` : null, best.personal.parts.length ? `${best.personal.parts.length === 1 ? "one personal loan" : `${best.personal.parts.length} personal loans`} of ${best.personal.parts.map((x) => fK(x.amount)).join(" + ")}` : null, best.mortgage.amount > 1 ? `a mortgage of ${fK(best.mortgage.amount)}` : null].filter(Boolean).join(" → ")}. Income on this date: <b className="mono">{fN(S.income)}</b> a month{growth ? ` (growing ${growth}% a year)` : ""}; the limit on all instalments is {S.capPct}% = {fN(capAmt)}.</>}
+              </p>
+              <div className="grid3" style={{ marginTop: 12 }}>
+                <Stat k="Total debt after it" v={fK(best.debtAfter)} s={`you owe ${fK(best.debtNow)} now`} />
+                <Stat k="Instalments after it" v={`${fN(best.instAfter)}/mo`} tone={best.instPctAfter > S.capPct + 0.01 ? K.neg : K.text} s={`${best.instPctAfter.toFixed(0)}% of income · limit ${S.capPct}% · now ${fN(S.inst)} (${S.instPct.toFixed(0)}%)`} />
+                <Stat k="Profit the new borrowing costs" v={fK(best.profit)} s={`personal ${P.plRate}%${P.rateQuote === "flat" ? " flat" : ""} over ${P.plTenure} yrs (≈${S.rPl.toFixed(2)}% APR)`} />
+              </div>
+            </section>
+
+            {/* ---------- the three ways ---------- */}
+            <div className="grid3" style={{ marginTop: 14 }}>
+              <div className="offer" style={{ borderLeftColor: "#A24FB8" }}>
+                <div className="lbl">A new personal loan</div>
+                <div className="amt" id="offer-personal">{fN(offers.personal.amount)}</div>
+                <div className="note" style={{ marginTop: 4 }}>{offers.personal.amount > 1 ? <>{offers.personal.parts.length > 1 ? `two loans: ${offers.personal.parts.map((x) => fK(x.amount)).join(" + ")} · ` : ""}{fN(offers.personal.inst)}/mo · limited by {offers.personal.limitedBy}</> : <>None: {offers.personal.limitedBy}.</>}</div>
+              </div>
+              <div className="offer" style={{ borderLeftColor: K.blue }}>
+                <div className="lbl">Refinance an old loan (top-up / buy-out)</div>
+                {offers.refis.length === 0 ? <div className="note">No personal loan is running.</div> : offers.refis.map((r) => <div key={r.id} style={{ marginTop: 6 }}>
+                  <div style={{ fontSize: 13 }}><b>{r.name}</b>: {r.ok ? <><span className="mono" style={{ fontWeight: 700 }}>{fN(r.cash)}</span> in your hand</> : <span style={{ color: K.sub }}>{r.why}{r.from ? <> — from <button className="lnk" onClick={() => setDate(r.from)}>{fD(r.from)}</button></> : ""}</span>}</div>
+                  {r.ok && <div className="note" style={{ marginTop: 1 }}>new loan {fK(r.amount)} clears {fK(r.payoff)} (fee {fN(r.fee)}); instalment {fN(r.oldInst)} → {fN(r.inst)}{r.cashSameInst > 1 ? ` · at the same instalment: ${fK(r.cashSameInst)}` : ""}{r.dearer ? ` · dearer: ${r.newApr.toFixed(2)}% vs ${r.oldApr.toFixed(2)}% APR` : ""}</div>}
+                </div>)}
+              </div>
+              <div className="offer" style={{ borderLeftColor: "#1F9A80" }}>
+                <div className="lbl">A mortgage</div>
+                <div className="amt">{fN(offers.mortgage.carry)}</div>
+                <div className="note" style={{ marginTop: 4 }}>is the most your instalments carry ({fN(offers.mortgage.inst)}/mo over {P.mortTenure} yrs). {offers.mortgage.props.map((x) => `On ${x.name}: ${fK(x.max)}`).join(" · ")}{offers.mortgage.purchase ? `${offers.mortgage.props.length ? " · " : ""}On a home of ${fK(offers.mortgage.purchase.price)}: ${fK(offers.mortgage.purchase.max)}` : ""}{offers.mortgage.props.length || offers.mortgage.purchase ? "" : "Enter a property you own or a home you would buy (below) to see what it allows."} Limited by {offers.mortgage.limitedBy}.</div>
+              </div>
+            </div>
+
+            {warnings.length > 0 && <section className="box"><div className="h2">Watch out</div>{warnings.map((w, i) => <div key={i} className="warn">{w}</div>)}</section>}
+
+            {/* ---------- the timeline ---------- */}
+            <section className="box">
+              <div className="h2">Your borrowing power over the next five years</div>
+              <div aria-hidden="true" style={{ height: 250 }}><ResponsiveContainer><LineChart data={chart} margin={{ top: 8, right: 12, left: 0, bottom: 0 }} onClick={(e) => { if (e && e.activePayload && e.activePayload[0]) setDate(e.activePayload[0].payload.date); }}>
+                <CartesianGrid stroke="#E7E1D3" vertical={false} />
+                <XAxis dataKey="x" type="number" domain={["dataMin", "dataMax"]} tickFormatter={(d) => { const o = finParse(finFromDays(d)); return `${MON[o.m - 1]} ${String(o.y).slice(2)}`; }} tick={{ fontSize: 11 }} tickCount={8} />
+                <YAxis tickFormatter={fK} tick={{ fontSize: 11 }} width={56} />
+                <Tooltip formatter={(v, n) => [fN(v), n]} labelFormatter={(d) => fD(finFromDays(d))} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Line type="stepAfter" dataKey="total" name="Total you can borrow" stroke="#0E1A2B" strokeWidth={2} dot={false} isAnimationActive={false} />
+                <Line type="stepAfter" dataKey="cash" name="Cash in your hand" stroke="#276B55" strokeWidth={2} dot={false} isAnimationActive={false} />
+                {flat && <Line type="stepAfter" dataKey="flat" name="Total, with no income growth" stroke="#9C9381" strokeDasharray="5 4" dot={false} isAnimationActive={false} />}
+                <ReferenceLine x={finDays(date)} stroke="#B0823A" strokeWidth={2} />
+              </LineChart></ResponsiveContainer></div>
+              <div className="note no-print">Click the chart to move the date. The line steps on the 25th (a collection lowers what a refinance must clear), when a loan ends, when a loan may first be refinanced, and when your income changes.</div>
+              {events.length > 0 && <div className="scroll-x" style={{ marginTop: 8 }}><table className="t" id="events"><thead><tr><th>When it changes</th><th>What happens</th><th className="v">Total you can borrow</th><th className="v">Cash in hand</th></tr></thead>
+                <tbody>{events.slice(0, 14).map((r) => <tr key={r.date}><td><button className="lnk" onClick={() => setDate(r.date)}>{fD(r.date)}</button></td><td>{r.events.join("; ")}</td><td className="v">{fN(r.total)}</td><td className="v">{fN(r.cash)}</td></tr>)}</tbody></table></div>}
+            </section>
+
+            {/* ---------- your loans ---------- */}
+            <section className="box">
+              <div className="h2">Your loans on {fD(date)}</div>
+              <div className="scroll-x"><table className="t" id="loans" style={{ minWidth: 860 }}>
+                <thead><tr><th>Loan</th><th className="v">Balance</th><th className="v">Instalment</th><th className="v">Months left</th><th>Ends</th><th className="v">To settle today</th><th style={{ minWidth: 250 }}>Keep or settle?</th></tr></thead>
+                <tbody>{S.loans.map((l) => { const a = advice.find((x) => String(x.id) === String(l.id)), V = a ? VERDICT[a.verdict] : null; return <tr key={l.id}>
+                  <td><b>{l.name}</b><div className="n">{l.type === "mortgage" ? "mortgage" : "personal"} · {l.rate.toFixed(2)}% APR{l.running && l.refiFrom ? ` · may be refinanced from ${fD(l.refiFrom)}` : ""}</div></td>
+                  {l.running ? <><td className="v">{fN(l.bal)}</td><td className="v">{fN(l.inst)}</td><td className="v">{l.left}</td><td>{fD(l.endDate)}<div className="n">next collection {fD(l.nextCol)}</div></td><td className="v">{fN(l.settleCost)}<div className="n">fee {fN(l.fee + l.accrued)}</div></td>
+                    <td>{V && <span className="pill" style={{ background: V[1] }}>{V[0]}</span>}{a && <div className="n" style={{ marginTop: 4 }}>{a.why}</div>}{a && a.unlock && <div className="n"><b>Settling it today</b> costs {fK(a.unlock.cost)} and frees {fN(a.unlock.instFreed)}/mo: {a.unlock.extraCash > 1 ? `you could then borrow ${fK(a.unlock.extraCash)} more in cash${a.unlock.net > 1 ? ` (${fK(a.unlock.net)} more than it costs)` : ""}` : "it opens no extra borrowing"}.</div>}</td></>
+                    : <td colSpan={6} style={{ color: K.sub }}>{l.notYet ? "not started yet" : l.settled ? `settled on ${fD(l.settledOn)} (what-if)` : `ended ${fD(l.endDate)}`}</td>}
+                </tr>; })}
+                {S.loans.length === 0 && <tr><td colSpan={7} style={{ color: K.sub }}>No loans. Add one below.</td></tr>}
+                <tr className="tot"><td>All loans</td><td className="v">{fN(S.debt)}</td><td className="v">{fN(S.inst)}</td><td colSpan={4} style={{ fontWeight: 400, color: K.sub }}>{S.instPct.toFixed(0)}% of income · the limit is {S.capPct}% ({fN(capAmt)}) · room left {fN(S.totalRoom)}/mo</td></tr></tbody>
+              </table></div>
+            </section>
+
+            {/* ---------- I need X by a date ---------- */}
+            <section className="box">
+              <div className="h2">I need an amount by a date</div>
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }} className="no-print">
+                <span className="lbl">I need</span><NumIn label="Amount needed" v={need.amount} on={(v) => setNeed({ ...need, amount: v || 0 })} w={120} /><span className="lbl">in cash by</span>
+                <input type="date" aria-label="Needed by" value={need.by} min={today} onChange={(e) => { if (finParse(e.target.value)) setNeed({ ...need, by: e.target.value }); }} />
+              </div>
+              {plan && <div id="plan" style={{ marginTop: 10, fontSize: 13.5, lineHeight: 1.6 }}>
+                {plan.possible ? <><b style={{ color: K.pos }}>Yes.</b> On {fD(plan.byDate)} the cheapest way to {fN(plan.amount)} in cash: {plan.best.refi.length ? <>refinance <b>{plan.best.refi.map((x) => x.name).join(" and ")}</b> with a new loan of <b className="mono">{fN(plan.best.gross)}</b> (it clears {fN(plan.best.payoff)})</> : <>a new personal loan of <b className="mono">{fN(plan.best.gross)}</b></>}{plan.best.loans > 1 ? `, as ${plan.best.loans} loans` : ""}. Instalment {fN(plan.best.inst)}/mo ({plan.best.instChange >= 0 ? "+" : "−"}{fN(Math.abs(plan.best.instChange))} on today's). Extra profit it costs you: about <b className="mono">{fK(plan.best.cost)}</b>.{plan.firstDate && plan.firstDate < plan.byDate ? <> It is already possible from <button className="lnk" style={{ fontSize: 13.5 }} onClick={() => setDate(plan.firstDate)}>{fD(plan.firstDate)}</button>.</> : ""}</>
+                  : <><b style={{ color: K.neg }}>Not by then.</b> The most cash on {fD(plan.byDate)} is <b className="mono">{fN(plan.maxOnDate)}</b>. {plan.firstDate ? <>It becomes possible on <button className="lnk" style={{ fontSize: 13.5 }} onClick={() => setDate(plan.firstDate)}>{fD(plan.firstDate)}</button>.</> : "It does not become possible in the next five years with these figures."}</>}
+              </div>}
+            </section>
+
+            {/* ---------- the next 12 months ---------- */}
+            <section className="box">
+              <details className="fold"><summary>The next 12 months, date by date <span>· every collection and what you could borrow after it</span></summary>
+                <div className="scroll-x" style={{ marginTop: 10 }}><table className="t" id="calendar"><thead><tr><th>Date</th><th>What happens</th><th className="v">Collected</th><th className="v">You still owe</th><th className="v">Total you can borrow</th><th className="v">Cash in hand</th></tr></thead>
+                  <tbody>{cal.map((r) => <tr key={r.date}><td><button className="lnk" onClick={() => setDate(r.date)}>{fD(r.date)}</button></td><td>{r.events.length ? r.events.join("; ") : finParse(r.date).d === 1 ? "income change" : "instalments collected"}</td><td className="v">{finParse(r.date).d === 1 ? "" : fN(r.inst)}</td><td className="v">{fN(r.debt)}</td><td className="v">{fN(r.total)}</td><td className="v">{fN(r.cash)}</td></tr>)}</tbody></table></div>
+              </details>
+            </section>
+
+            {/* ---------- your figures ---------- */}
+            <section className="box no-print">
+              <details className="fold" open={S.loans.length === 0}><summary>Your income and loans <span>· the figures everything above starts from</span></summary>
+                <div className="grid2" style={{ marginTop: 12 }}>
+                  <div>
+                    <Rule label="Income a month" hint="what the bank counts: basic salary + fixed allowances"><NumIn label="Income" v={prof.income} on={(v) => set("income", v || 0)} w={110} /> SAR</Rule>
+                    <Rule label="Income grows each"><select aria-label="Growth month" value={prof.growthMonth || 1} onChange={(e) => set("growthMonth", +e.target.value)}>{MON.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select> by <NumIn label="Income growth" v={growth} dec w={56} on={(v) => set("incomeGrowthPct", v || 0)} /> %</Rule>
+                    <Rule label="What your cash earns" hint="the keep-or-settle advice compares each loan with it"><NumIn label="Cash return" v={prof.cashReturn == null ? 4 : prof.cashReturn} dec w={56} on={(v) => set("cashReturn", v || 0)} /> % a year</Rule>
+                    <Rule label="Cash you hold"><NumIn label="Cash" v={prof.cash} on={(v) => set("cash", v || 0)} w={110} /> SAR</Rule>
+                    <Rule label="Figures below are as of" hint="after that day's collection"><input type="date" aria-label="Figures as of" value={P.asOf} onChange={(e) => { if (finParse(e.target.value)) set("asOf", e.target.value); }} /></Rule>
+                    <Rule label="Instalments are collected on day"><NumIn label="Collection day" v={prof.collectionDay || 25} on={(v) => set("collectionDay", Math.min(31, Math.max(1, Math.round(v || 25))))} w={56} /> of each month</Rule>
+                  </div>
+                  <div>
+                    <div className="lbl" style={{ marginBottom: 4 }}>A known change of income <span style={{ fontWeight: 400, color: K.sub }}>(a raise, a new job)</span></div>
+                    {(prof.incomeChanges || []).map((c, i) => <div key={i} className="row"><span style={{ display: "flex", gap: 6, alignItems: "center" }}>from <input type="month" aria-label={`Income change ${i + 1} month`} value={(c.from || "").slice(0, 7)} onChange={(e) => set("incomeChanges", prof.incomeChanges.map((q, j) => (j === i ? { ...q, from: e.target.value } : q)))} /></span><span style={{ display: "flex", gap: 6, alignItems: "center" }}><NumIn label={`Income change ${i + 1} amount`} v={c.income} on={(v) => set("incomeChanges", prof.incomeChanges.map((q, j) => (j === i ? { ...q, income: v || 0 } : q)))} w={100} /> <button className="lnk" onClick={() => set("incomeChanges", prof.incomeChanges.filter((_, j) => j !== i))}>remove</button></span></div>)}
+                    <button className="btn small" onClick={() => set("incomeChanges", [...(prof.incomeChanges || []), { from: finAddMonths(today, 6).slice(0, 7), income: Math.round(S.income * 1.1 / 100) * 100 }])}>+ Add a change</button>
+                  </div>
+                </div>
+                <div className="scroll-x" style={{ marginTop: 12 }}><table className="t" id="loans-edit" style={{ minWidth: 900 }}>
+                  <thead><tr><th>Loan</th><th>Type</th><th className="v">Balance</th><th className="v">Instalment</th><th className="v">Months left</th><th className="v">Rate (APR %)</th><th className="v">Months since it started</th><th>May be refinanced</th><th>What if: settle it on</th><th></th></tr></thead>
+                  <tbody>{(prof.loans || []).map((l, i) => <tr key={i}>
+                    <td><input type="text" aria-label={`Loan ${i + 1} name`} value={l.name || ""} onChange={(e) => setLoan(i, "name", e.target.value)} style={{ width: 120 }} /></td>
+                    <td><select aria-label={`Loan ${i + 1} type`} value={l.type === "mortgage" ? "mortgage" : "personal"} onChange={(e) => setLoan(i, "type", e.target.value)}><option value="personal">Personal</option><option value="mortgage">Mortgage</option></select></td>
+                    <td className="v"><NumIn label={`Loan ${i + 1} balance`} v={l.balance} on={(v) => setLoan(i, "balance", v || 0)} w={104} /></td>
+                    <td className="v"><NumIn label={`Loan ${i + 1} instalment`} v={l.installment} on={(v) => setLoan(i, "installment", v || 0)} w={84} /></td>
+                    <td className="v"><NumIn label={`Loan ${i + 1} months left`} v={l.monthsLeft} on={(v) => setLoan(i, "monthsLeft", Math.round(v || 0))} w={56} /></td>
+                    <td className="v"><NumIn label={`Loan ${i + 1} rate`} v={l.rate} dec on={(v) => setLoan(i, "rate", v || 0)} w={64} /></td>
+                    <td className="v"><NumIn label={`Loan ${i + 1} age`} v={l.ageMonths} on={(v) => setLoan(i, "ageMonths", v == null ? null : Math.round(v))} w={56} placeholder="—" /></td>
+                    <td><input type="checkbox" aria-label={`Loan ${i + 1} may be refinanced`} checked={l.canRefi !== false} onChange={(e) => setLoan(i, "canRefi", e.target.checked)} /></td>
+                    <td><input type="date" aria-label={`Loan ${i + 1} settle on`} value={l.settleDate || ""} onChange={(e) => setLoan(i, "settleDate", e.target.value || null)} /></td>
+                    <td><button className="lnk" onClick={() => set("loans", prof.loans.filter((_, j) => j !== i))}>remove</button></td>
+                  </tr>)}</tbody></table></div>
+                <button className="btn small" style={{ marginTop: 8 }} onClick={() => set("loans", [...(prof.loans || []), { id: Date.now(), name: `Loan ${(prof.loans || []).length + 1}`, type: "personal", balance: 100000, installment: 3000, monthsLeft: 36, rate: 6, ageMonths: 0, asOf: today }])}>+ Add a loan (or one you plan to take)</button>
+                <div className="note">Balances are stated on the "as of" date and rolled to any date by the collection day. "Months since it started" decides when a loan may first be refinanced; leave it empty if it is older than the minimum. A settle date is a what-if: from that day the loan is gone from the limits.</div>
+              </details>
+            </section>
+
+            {/* ---------- the bank's rules ---------- */}
+            <section className="box no-print">
+              <details className="fold"><summary>The bank's rules and terms <span>· SAMA's values, change any to match your bank</span></summary>
+                <div className="grid2" style={{ marginTop: 12 }}>
+                  <div>
+                    <Rule label="Limit on all instalments" hint={prof.samaBands !== false ? "SAMA's bands: up to 15,000 → 55% (65% with housing support); under 25,000 → 65%; above → this" : "one limit at every income"}><NumIn label="Limit on all instalments" v={prof.dbrCap} dec w={56} on={(v) => set("dbrCap", v || 0)} /> % of income</Rule>
+                    <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, margin: "4px 0 8px" }}><input type="checkbox" checked={prof.samaBands !== false} onChange={(e) => set("samaBands", e.target.checked)} />Apply SAMA's income bands</label>
+                    <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, margin: "4px 0 8px" }}><input type="checkbox" checked={!!prof.redf} onChange={(e) => set("redf", e.target.checked)} />I receive housing support (REDF)</label>
+                    <Rule label="One personal loan's instalment"><NumIn label="Per-loan limit" v={prof.perLoanCap} dec w={56} on={(v) => set("perLoanCap", v || 0)} /> % of income</Rule>
+                    <Rule label="Personal loans at once"><NumIn label="Personal loans at once" v={prof.maxPersonalLoans} w={56} on={(v) => set("maxPersonalLoans", Math.max(1, Math.round(v || 2)))} /> loans</Rule>
+                    <Rule label="Bank's ceiling per personal loan"><NumIn label="Ceiling per loan" v={prof.plCap} w={110} on={(v) => set("plCap", v || 0)} /> SAR</Rule>
+                    <Rule label="Mortgage instalments"><NumIn label="Mortgage limit" v={prof.mortgageCap} dec w={56} on={(v) => set("mortgageCap", v || 0)} /> % of income</Rule>
+                    <Rule label="A loan may be refinanced after"><NumIn label="Refinance after" v={prof.refiMinMonths} w={56} on={(v) => set("refiMinMonths", Math.max(0, Math.round(v || 0)))} /> months</Rule>
+                    <Rule label="Early-settlement fee"><NumIn label="Settlement fee" v={prof.settleFeeMonths} w={56} on={(v) => set("settleFeeMonths", Math.max(0, Math.round(v || 0)))} /> months' profit</Rule>
+                  </div>
+                  <div>
+                    <Rule label="Rates are quoted"><Seg label="Rate quote" value={prof.rateQuote === "apr" ? "apr" : "flat"} onChange={(v) => set("rateQuote", v)} options={[["flat", "Flat (hamish)"], ["apr", "APR"]]} /></Rule>
+                    <Rule label="Personal loan rate" hint={`≈ ${S.rPl.toFixed(2)}% APR`}><NumIn label="Personal rate" v={prof.plRate} dec w={56} on={(v) => set("plRate", v || 0)} /> % over <NumIn label="Personal term" v={prof.plTenure} dec w={48} on={(v) => set("plTenure", Math.min(5, Math.max(1, v || 5)))} /> yrs</Rule>
+                    <Rule label="Mortgage rate" hint={`≈ ${S.rM.toFixed(2)}% APR`}><NumIn label="Mortgage rate" v={prof.mortRate} dec w={56} on={(v) => set("mortRate", v || 0)} /> % over <NumIn label="Mortgage term" v={prof.mortTenure} dec w={48} on={(v) => set("mortTenure", Math.max(1, v || 20))} /> yrs</Rule>
+                    <Rule label="A home I would buy" hint="for the mortgage it allows"><NumIn label="Purchase price" v={prof.purchasePrice} w={110} on={(v) => set("purchasePrice", v || 0)} /> SAR at <NumIn label="Purchase LTV" v={prof.purchaseLtv} dec w={48} on={(v) => set("purchaseLtv", v || 0)} /> %</Rule>
+                    <div className="lbl" style={{ margin: "8px 0 4px" }}>Properties I own <span style={{ fontWeight: 400, color: K.sub }}>(that may be mortgaged)</span></div>
+                    {(prof.properties || []).map((x, i) => <div key={i} className="row"><input type="text" aria-label={`Property ${i + 1} name`} value={x.name || ""} onChange={(e) => set("properties", prof.properties.map((q, j) => (j === i ? { ...q, name: e.target.value } : q)))} style={{ width: 110 }} /><span style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12.5, color: K.sub }}>worth <NumIn label={`Property ${i + 1} value`} v={x.value} w={100} on={(v) => set("properties", prof.properties.map((q, j) => (j === i ? { ...q, value: v || 0 } : q)))} /> at <NumIn label={`Property ${i + 1} LTV`} v={x.ltv == null ? 70 : x.ltv} dec w={44} on={(v) => set("properties", prof.properties.map((q, j) => (j === i ? { ...q, ltv: v || 0 } : q)))} /> % <button className="lnk" onClick={() => set("properties", prof.properties.filter((_, j) => j !== i))}>remove</button></span></div>)}
+                    <button className="btn small" onClick={() => set("properties", [...(prof.properties || []), { id: `p${Date.now()}`, name: "Property", value: 1000000, ltv: 70, canMortgage: true }])}>+ Add a property</button>
+                  </div>
+                </div>
+                <div className="note">These are the same rules the real-estate tool applies. Banks differ in detail (which allowances count as income, their own ceilings and rates), so treat the figures as what the rules allow, and confirm with your bank before you rely on them.</div>
+              </details>
+            </section>
+          </div>
+        </div>
+      );
+    }
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>

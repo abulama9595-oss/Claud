@@ -17,3 +17,5 @@ jobs:
         run: node --test "tests/re2/*.test.js"
       - name: Land-opportunity engine, the handoff to the real-estate tool, page compile
         run: node --test "tests/opp/*.test.js"
+      - name: Borrowing-power engine (the collection-day rule, the bank's tests, agreement with the real-estate tool), page compile
+        run: node --test "tests/fin/*.test.js"
