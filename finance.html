@@ -13,7 +13,7 @@
   <script src="engine.js?v=49f90b7b1c"></script>
   <script src="re2-engine.js?v=49f90b7b1c"></script>
   <script src="re2-ui.js?v=49f90b7b1c"></script>
-  <script src="fin-engine.js?v=b3a2023e35"></script>
+  <script src="fin-engine.js?v=886d0553c5"></script>
   <style>
     :root { --bg: #F1EDE4; --paper: #FBFAF6; --ink: #0E1A2B; --text: #1B2733; --sub: #56616C; --brass: #B0823A; --brassTx: #8A6427; --pos: #276B55; --neg: #A33D29; --line: #DBD4C5; --lineIn: #9C9381; }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -95,6 +95,10 @@
     const LS = { cur: "fin_current", list: "fin_scenarios", name: "fin_current_name" };
     const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
     const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+    // the advice on a borrowing (finAssess): take it · costly · not advised
+    const ADV = { take: ["Take it", "#276B55"], costly: ["Costly — only if you need it", "#B0823A"], no: ["Not advised", "#A33D29"] };
+    const Adv = ({ a, small }) => (a ? <span className="pill adv" data-verdict={a.verdict} style={{ background: ADV[a.verdict][1], fontSize: small ? 10.5 : 11 }}>{ADV[a.verdict][0]}</span> : null);
+    const pc1 = (x) => (x == null || !isFinite(x) ? "—" : `${x.toFixed(1)}%`);
     const VERDICT = { keep: ["Keep", K.pos], settleCash: ["Settle from cash", K.neg], buyout: ["Let a bank buy it out", K.blue], room: ["Keep (settle only to make room)", K.brassTx] };
 
     function NumIn({ v, on, label, w, dec, placeholder }) {
@@ -194,6 +198,9 @@
       const okSteps = scen ? scen.steps.filter((x) => x.ok) : [], lastStep = okSteps.length ? okSteps[okSteps.length - 1] : null;
       const bestThen = lastStep ? finBest(P, lastStep.date).cashOnly.cash : 0;
       const events = timeline.filter((r) => r.events.length);
+      // a later date on which the same borrowing is advised, or its cash costs at least a point less
+      const rank = { take: 0, costly: 1, no: 2 }, adv0 = best.advice;
+      const better = adv0 && adv0.verdict !== "take" && adv0.price !== "ok" ? timeline.find((r) => r.date > date && r.verdict && r.trueCost != null && (rank[r.verdict] < rank[adv0.verdict] || r.trueCost < adv0.trueCost - 1)) : null;
       const cal = timeline.filter((r) => r.date > today && r.date <= finAddMonths(today, 12));
 
       return (
@@ -210,6 +217,7 @@
             <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
               <span className="lbl">Income growth</span>
               <Seg label="Income growth a year" value={presets.includes(growth) ? growth : "own"} onChange={(v) => set("incomeGrowthPct", v === "own" ? (presets.includes(growth) ? 4 : growth) : v)} options={[...presets.map((g) => [g, `${g}%`]), ["own", "Own"]]} />
+              <span className="lbl" style={{ marginLeft: 6 }} title="What the borrowed money will earn or save a year — the advice compares it with what the cash costs">The money will earn</span><NumIn label="What the money will earn" v={prof.useReturn} dec w={52} placeholder="—" on={(v) => set("useReturn", v)} /><span style={{ fontSize: 12, color: K.sub }}>%/yr</span>
               {!presets.includes(growth) && <><NumIn label="Own income growth" v={growth} dec w={56} on={(v) => set("incomeGrowthPct", v || 0)} /><span style={{ fontSize: 12, color: K.sub }}>%/yr</span></>}
             </div>
           </div></div>
@@ -218,7 +226,7 @@
             <div className="print-only"><div className="eyebrow">Borrowing power</div><div className="h1">{name || "My finances"} · {fD(date)}</div></div>
             {/* ---------- the answer ---------- */}
             <section className="box" style={{ borderLeft: `6px solid ${nothing ? K.neg : K.pos}`, marginTop: 0 }}>
-              <div className="eyebrow">{date === today ? "Today" : months > 0 ? `In ${months} month${months === 1 ? "" : "s"}` : "On"} · {fD(date)}</div>
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}><div className="eyebrow">{date === today ? "Today" : months > 0 ? `In ${months} month${months === 1 ? "" : "s"}` : "On"} · {fD(date)}</div><span id="advice-pill"><Adv a={best.advice} /></span></div>
               <div style={{ display: "flex", gap: "8px 28px", alignItems: "flex-end", flexWrap: "wrap", marginTop: 6 }}>
                 <div><div style={{ fontSize: 13, color: K.sub }}>Total you can borrow</div><div className="big" id="total" style={{ color: nothing ? K.neg : K.text }}>{fN(best.total)}</div></div>
                 <div><div style={{ fontSize: 13, color: K.sub }}>Cash in your hand</div><div className="big" id="cash" style={{ fontSize: 26, color: K.pos }}>{fN(best.cash)}</div></div>
@@ -229,10 +237,11 @@
                 {nothing ? <>Nothing is available on this date: {offers.personal.limitedBy}.{firstOpen ? <> The first date something opens is <button className="lnk" style={{ fontSize: 13.5 }} onClick={() => setDate(firstOpen.date)}>{fD(firstOpen.date)}</button> ({fK(firstOpen.total)}{firstOpen.events.length ? `: ${firstOpen.events.join(", ")}` : ""}).</> : " Nothing opens in the next five years with these figures."}</>
                   : <>How: {[best.personal.refi.length ? `refinance ${best.personal.refi.map((l) => l.name).join(" and ")} (top-up with its bank, or a buy-out)` : null, best.personal.parts.length ? `${best.personal.parts.length === 1 ? "one personal loan" : `${best.personal.parts.length} personal loans`} of ${best.personal.parts.map((x) => fK(x.amount)).join(" + ")}` : null, best.mortgage.amount > 1 ? `a mortgage of ${fK(best.mortgage.amount)}` : null].filter(Boolean).join(" → ")}. Income on this date: <b className="mono">{fN(S.income)}</b> a month{growth ? ` (growing ${growth}% a year)` : ""}; the limit on all instalments is {S.capPct}% = {fN(capAmt)}.</>}
               </p>
+              {best.advice && <p className="lead" id="advice" style={{ marginTop: 6 }}><b style={{ color: ADV[best.advice.verdict][1] }}>{best.advice.verdict === "take" ? "Reasonable to take." : best.advice.verdict === "costly" ? "Costly — take it only if you need it." : "Not advised as it stands."}</b> {best.advice.reasons.join(" ")}{better ? <> <button className="lnk" style={{ fontSize: 13.5 }} onClick={() => setDate(better.date)}>From {fD(better.date)}</button> {better.verdict === "take" ? "it becomes reasonable" : "the cash costs less"} ({pc1(better.trueCost)} a year).</> : null} The total above is the most the bank allows, not a recommendation to take all of it.</p>}
               <div className="grid3" style={{ marginTop: 12 }}>
                 <Stat k="Total debt after it" v={fK(best.debtAfter)} s={`you owe ${fK(best.debtNow)} now`} />
                 <Stat k="Instalments after it" v={`${fN(best.instAfter)}/mo`} tone={best.instPctAfter > S.capPct + 0.01 ? K.neg : K.text} s={`${best.instPctAfter.toFixed(0)}% of income · limit ${S.capPct}% · now ${fN(S.inst)} (${S.instPct.toFixed(0)}%)`} />
-                <Stat k="Profit the new borrowing costs" v={fK(best.profit)} s={`personal ${P.plRate}%${P.rateQuote === "flat" ? " flat" : ""} over ${P.plTenure} yrs (≈${S.rPl.toFixed(2)}% APR)`} />
+                <Stat k="Extra profit it costs you" v={fK(best.extraProfit)} s={`new loans ${fK(best.profit)}${best.feesPaid > 1 ? ` + fees ${fK(best.feesPaid)}` : ""}${best.oldProfitSaved > 1 ? ` − old profit you stop paying ${fK(best.oldProfitSaved)}` : ""} · true cost of the cash ${pc1(best.advice ? best.advice.trueCost : null)} a year (a plain loan: ${S.rPl.toFixed(1)}% APR)`} />
               </div>
             </section>
 
@@ -242,11 +251,13 @@
                 <div className="lbl">A new personal loan</div>
                 <div className="amt" id="offer-personal">{fN(offers.personal.amount)}</div>
                 <div className="note" style={{ marginTop: 4 }}>{offers.personal.amount > 1 ? <>{offers.personal.parts.length > 1 ? `two loans: ${offers.personal.parts.map((x) => fK(x.amount)).join(" + ")} · ` : ""}{fN(offers.personal.inst)}/mo · limited by {offers.personal.limitedBy}</> : <>None: {offers.personal.limitedBy}.</>}</div>
+                {offers.personal.advice && <div style={{ marginTop: 6 }}><Adv a={offers.personal.advice} small /> <span style={{ fontSize: 12, color: K.sub }}>costs {pc1(offers.personal.advice.trueCost)} a year · {fN(offers.personal.advice.left)}/mo left after it</span></div>}
               </div>
               <div className="offer" style={{ borderLeftColor: K.blue }}>
                 <div className="lbl">Refinance an old loan (top-up / buy-out)</div>
                 {offers.refis.length === 0 ? <div className="note">No personal loan is running.</div> : offers.refis.map((r) => <div key={r.id} style={{ marginTop: 6 }}>
-                  <div style={{ fontSize: 13 }}><b>{r.name}</b>: {r.ok ? <><span className="mono" style={{ fontWeight: 700 }}>{fN(r.cash)}</span> in your hand</> : <span style={{ color: K.sub }}>{r.why}{r.from ? <> — from <button className="lnk" onClick={() => setDate(r.from)}>{fD(r.from)}</button></> : ""}</span>}</div>
+                  <div style={{ fontSize: 13 }}><b>{r.name}</b>: {r.ok ? <><span className="mono" style={{ fontWeight: 700 }}>{fN(r.cash)}</span> in your hand</> : <span style={{ color: K.sub }}>{r.why}{r.from ? <> — from <button className="lnk" onClick={() => setDate(r.from)}>{fD(r.from)}</button></> : ""}</span>} {r.ok && <Adv a={r.advice} small />}</div>
+                  {r.ok && r.advice && <div className="note" style={{ marginTop: 1 }}>the cash really costs <b>{pc1(r.advice.trueCost)}</b> a year · {fK(r.extraProfit)} extra profit · {fN(r.advice.left)}/mo left after it</div>}
                   {r.ok && <div className="note" style={{ marginTop: 1 }}>new loan {fK(r.amount)} clears {fK(r.payoff)} (fee {fN(r.fee)}); instalment {fN(r.oldInst)} → {fN(r.inst)}{r.cashSameInst > 1 ? ` · at the same instalment: ${fK(r.cashSameInst)}` : ""}{r.dearer ? ` · dearer: ${r.newApr.toFixed(2)}% vs ${r.oldApr.toFixed(2)}% APR` : ""}</div>}
                 </div>)}
               </div>
@@ -257,7 +268,7 @@
               </div>
             </div>
 
-            {warnings.length > 0 && <section className="box"><div className="h2">Watch out</div>{warnings.map((w, i) => <div key={i} className="warn">{w}</div>)}</section>}
+            {(warnings.length > 0 || (best.advice && best.advice.verdict === "no")) && <section className="box"><div className="h2">Watch out</div>{best.advice && best.advice.verdict === "no" && <div className="warn">The largest borrowing on {fD(date)} is not advised: {best.advice.price === "bad" ? best.advice.reasons[0] : best.advice.reasons[1]} Borrow less than the maximum, or use My plan to size each step.</div>}{warnings.map((w, i) => <div key={i} className="warn">{w}</div>)}</section>}
 
             {/* ---------- my plan: each loan on its own, or all on one date ---------- */}
             <section className="box" id="myplan">
@@ -289,7 +300,8 @@
                         <input className="no-print" type="range" aria-label={`${l.name}: new instalment`} min={Math.ceil(st.minInst)} max={Math.floor(st.maxInst)} step={50} value={Math.min(st.maxInst, Math.max(st.minInst, +c.inst || st.instNew))} onChange={(e) => setCard(l.id, { inst: +e.target.value })} /></>}
                       {st && (st.ok ? <div className="plan-result" style={{ fontSize: 12.5, lineHeight: 1.5, marginTop: 4 }}>
                           {refi ? <><div><span className="mono" style={{ fontSize: 17, fontWeight: 700, color: K.pos }}>{fN(st.cash)}</span> in your hand</div>
-                            <div style={{ color: K.sub }}>new loan {fK(st.amount)} clears {fK(st.payoff)} (fee {fN(st.fee)}) · instalment {fN(st.instOld)} → {fN(st.instNew)} · ends {fD(st.endDate)} · costs {fK(st.extraProfit)} more profit</div></>
+                            <div style={{ color: K.sub }}>new loan {fK(st.amount)} clears {fK(st.payoff)} (fee {fN(st.fee)}) · instalment {fN(st.instOld)} → {fN(st.instNew)} · ends {fD(st.endDate)} · costs {fK(st.extraProfit)} more profit</div>
+                            {st.advice && <div style={{ marginTop: 4 }}><Adv a={st.advice} small /> <span style={{ color: K.sub }}>the cash really costs <b>{pc1(st.advice.trueCost)}</b> a year. {st.advice.verdict === "take" ? "" : st.advice.price !== "ok" ? st.advice.reasons[0] : st.advice.afford !== "ok" ? st.advice.reasons[1] : st.advice.reasons[2]}</span></div>}</>
                             : <><div><span className="mono" style={{ fontSize: 17, fontWeight: 700, color: K.neg }}>−{fN(-st.cash)}</span> from your cash</div><div style={{ color: K.sub }}>fee {fN(st.fee)} · frees {fN(st.instOld)}/mo{st.extraProfit < 0 ? ` · saves ${fK(-st.extraProfit)} of profit` : ""}</div></>}
                         </div>
                         : <div className="plan-result" style={{ fontSize: 12.5, lineHeight: 1.5, marginTop: 4, color: K.neg }}>Not possible then: {st.why}.{st.firstDate && <> <button className="lnk no-print" onClick={() => (locked ? setPlan({ unifiedDate: st.firstDate }) : setCard(l.id, { date: st.firstDate }))}>Use the first possible date, {fD(st.firstDate)}</button></>}</div>)}
@@ -308,6 +320,7 @@
                   <Stat k="Cash my plan puts in my hand" v={fN(scen.cashIn)} tone={K.pos} s={scen.cashOut > 1 ? `after paying ${fK(scen.cashOut)} from my cash to settle: net ${fK(scen.net)}` : okSteps.length ? `${okSteps.length} step${okSteps.length === 1 ? "" : "s"}, the last on ${fD(lastStep.date)}` : "no step is possible as set"} />
                   <Stat k="Instalments after the last step" v={lastStep ? `${fN(lastStep.instAfter)}/mo` : "—"} s={lastStep ? `${lastStep.instPctAfter.toFixed(0)}% of income · now ${fN(S0.inst)} (${S0.instPct.toFixed(0)}%) · you then owe ${fK(lastStep.debtAfter)}` : ""} />
                   <Stat k="Extra profit the plan costs" v={fK(scen.extraProfit)} s={lastStep ? `the most cash possible in one go on ${fD(lastStep.date)}: ${fK(bestThen)}` : ""} />
+                  {scen.advice && <div className="stat" id="plan-advice"><div className="k">The advice on my plan</div><div style={{ margin: "4px 0" }}><Adv a={scen.advice} /></div><div className="s">the cash costs {pc1(scen.advice.trueCost)} a year on average (a plain loan: {S0.rPl.toFixed(1)}%){scen.advice.verdict !== "take" ? ` · decided by ${scen.advice.worst}` : ""}</div></div>}
                 </div>
                 <div className="scroll-x" style={{ marginTop: 10 }}><table className="t" id="plan-steps"><thead><tr><th>Date</th><th>Step</th><th className="v">New loan</th><th className="v">Clears</th><th className="v">Cash to you</th><th className="v">Instalments after</th></tr></thead>
                   <tbody>{scen.steps.map((x, i) => <tr key={i} style={{ color: x.ok ? K.text : K.neg }}><td><button className="lnk" onClick={() => setDate(x.date)}>{fD(x.date)}</button></td><td>{x.kind === "refi" ? `Refinance ${x.name}` : x.kind === "settle" ? `Settle ${x.name} from cash` : "New personal loan"}{!x.ok && <div className="n" style={{ color: K.neg }}>not possible: {x.why}</div>}</td><td className="v">{x.ok && x.amount ? fN(x.amount) : ""}</td><td className="v">{x.ok && x.payoff ? fN(x.payoff) : ""}</td><td className="v">{x.ok ? fN(x.cash) : ""}</td><td className="v">{x.ok ? `${fN(x.instAfter)} · ${x.instPctAfter.toFixed(0)}%` : ""}</td></tr>)}</tbody></table></div>
@@ -359,7 +372,7 @@
                 <input type="date" aria-label="Needed by" value={need.by} min={today} onChange={(e) => { if (finParse(e.target.value)) setNeed({ ...need, by: e.target.value }); }} />
               </div>
               {plan && <div id="plan" style={{ marginTop: 10, fontSize: 13.5, lineHeight: 1.6 }}>
-                {plan.possible ? <><b style={{ color: K.pos }}>Yes.</b> On {fD(plan.byDate)} the cheapest way to {fN(plan.amount)} in cash: {plan.best.refi.length ? <>refinance <b>{plan.best.refi.map((x) => x.name).join(" and ")}</b> with a new loan of <b className="mono">{fN(plan.best.gross)}</b> (it clears {fN(plan.best.payoff)})</> : <>a new personal loan of <b className="mono">{fN(plan.best.gross)}</b></>}{plan.best.loans > 1 ? `, as ${plan.best.loans} loans` : ""}. Instalment {fN(plan.best.inst)}/mo ({plan.best.instChange >= 0 ? "+" : "−"}{fN(Math.abs(plan.best.instChange))} on today's). Extra profit it costs you: about <b className="mono">{fK(plan.best.cost)}</b>.{plan.firstDate && plan.firstDate < plan.byDate ? <> It is already possible from <button className="lnk" style={{ fontSize: 13.5 }} onClick={() => setDate(plan.firstDate)}>{fD(plan.firstDate)}</button>.</> : ""}</>
+                {plan.possible ? <><b style={{ color: K.pos }}>Yes.</b> On {fD(plan.byDate)} the cheapest way to {fN(plan.amount)} in cash: {plan.best.refi.length ? <>refinance <b>{plan.best.refi.map((x) => x.name).join(" and ")}</b> with a new loan of <b className="mono">{fN(plan.best.gross)}</b> (it clears {fN(plan.best.payoff)})</> : <>a new personal loan of <b className="mono">{fN(plan.best.gross)}</b></>}{plan.best.loans > 1 ? `, as ${plan.best.loans} loans` : ""}. Instalment {fN(plan.best.inst)}/mo ({plan.best.instChange >= 0 ? "+" : "−"}{fN(Math.abs(plan.best.instChange))} on today's). Extra profit it costs you: about <b className="mono">{fK(plan.best.cost)}</b>. {plan.best.advice && <><Adv a={plan.best.advice} small /> the cash costs {pc1(plan.best.advice.trueCost)} a year; {plan.best.advice.afford === "ok" ? `${fN(plan.best.advice.left)}/mo is left after it` : plan.best.advice.reasons[1]}</>}{plan.firstDate && plan.firstDate < plan.byDate ? <> It is already possible from <button className="lnk" style={{ fontSize: 13.5 }} onClick={() => setDate(plan.firstDate)}>{fD(plan.firstDate)}</button>.</> : ""}</>
                   : <><b style={{ color: K.neg }}>Not by then.</b> The most cash on {fD(plan.byDate)} is <b className="mono">{fN(plan.maxOnDate)}</b>. {plan.firstDate ? <>It becomes possible on <button className="lnk" style={{ fontSize: 13.5 }} onClick={() => setDate(plan.firstDate)}>{fD(plan.firstDate)}</button>.</> : "It does not become possible in the next five years with these figures."}</>}
               </div>}
             </section>
@@ -421,6 +434,11 @@
                     <Rule label="Bank's ceiling per personal loan"><NumIn label="Ceiling per loan" v={prof.plCap} w={110} on={(v) => set("plCap", v || 0)} /> SAR</Rule>
                     <Rule label="Mortgage instalments"><NumIn label="Mortgage limit" v={prof.mortgageCap} dec w={56} on={(v) => set("mortgageCap", v || 0)} /> % of income</Rule>
                     <Rule label="A loan may be refinanced after"><NumIn label="Refinance after" v={prof.refiMinMonths} w={56} on={(v) => set("refiMinMonths", Math.max(0, Math.round(v || 0)))} /> months</Rule>
+                    <div className="lbl" style={{ margin: "10px 0 2px", fontWeight: 700 }}>The advice</div>
+                    <Rule label="Reasonable: the cash costs up to" hint="above a plain new loan's APR"><NumIn label="Advice near" v={prof.adviceNear == null ? 1.5 : prof.adviceNear} dec w={56} on={(v) => set("adviceNear", v == null ? 1.5 : v)} /> points</Rule>
+                    <Rule label="Not advised: beyond"><NumIn label="Advice far" v={prof.adviceFar == null ? 5 : prof.adviceFar} dec w={56} on={(v) => set("adviceFar", v == null ? 5 : v)} /> points, or cash under <NumIn label="Advice fee times" v={prof.adviceFeeTimes == null ? 3 : prof.adviceFeeTimes} dec w={44} on={(v) => set("adviceFeeTimes", v == null ? 3 : v)} /> × the fees</Rule>
+                    <Rule label="Left after living costs and instalments" hint="comfortable from the first, not advised under the second"><NumIn label="Advice left ok" v={prof.adviceLeftOk == null ? 20 : prof.adviceLeftOk} dec w={48} on={(v) => set("adviceLeftOk", v == null ? 20 : v)} /> % / <NumIn label="Advice left min" v={prof.adviceLeftMin == null ? 10 : prof.adviceLeftMin} dec w={48} on={(v) => set("adviceLeftMin", v == null ? 10 : v)} /> % of income</Rule>
+                    <Rule label="Living costs a month"><NumIn label="Living costs" v={prof.livingExpenses} w={100} on={(v) => set("livingExpenses", v || 0)} /> SAR</Rule>
                     <Rule label="Early-settlement fee"><NumIn label="Settlement fee" v={prof.settleFeeMonths} w={56} on={(v) => set("settleFeeMonths", Math.max(0, Math.round(v || 0)))} /> months' profit</Rule>
                   </div>
                   <div>

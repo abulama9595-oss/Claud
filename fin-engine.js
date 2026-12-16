@@ -29,6 +29,11 @@
 const FIN_BASE = {
   name: "", asOf: null, collectionDay: 25,
   income: 30000, incomeGrowthPct: 0, growthMonth: 1, incomeChanges: [], redf: false,
+  // the advice (finAssess): the true cost of the cash against a plain new loan's APR — within adviceNear points = reasonable,
+  // beyond adviceFar (or cash under adviceFeeTimes × the fees) = unreasonable; what is left of your income after living costs
+  // and every instalment — adviceLeftOk % = comfortable, under adviceLeftMin % = unreasonable; useReturn = what the money will
+  // earn or save a year (%), null = not given
+  adviceNear: 1.5, adviceFar: 5, adviceFeeTimes: 3, adviceLeftOk: 20, adviceLeftMin: 10, useReturn: null,
   cash: 0, livingExpenses: 0, cashReturn: 4,           // what your cash earns a year (the settle-or-keep advice compares with it)
   // the bank's rules (SAMA's values / the real-estate tool's defaults)
   samaBands: true, dbrCap: 65, perLoanCap: 33, mortgageCap: 55, plCap: 3000000, maxPersonalLoans: 2,
@@ -129,6 +134,48 @@ function finState(profile, D) {
     purchaseRoom: Math.max(0, (+P.purchasePrice || 0) * (+P.purchaseLtv || 0) / 100), P };
 }
 
+/* ---------- THE ADVICE: is this borrowing reasonable? ---------- */
+// the profit still to pay on a running loan, and its payments month by month
+function finSched(l) { const out = []; let b = l.bal; const r = l.rate / 1200; for (let k = 0; k < 1200 && b > 0.5; k++) { const i = b * r, pay = Math.min(b + i, l.inst); out.push(pay); b -= pay - i; } return out; }
+const finRemProfit = (l) => finSched(l).reduce((a, x) => a + x, 0) - l.bal;
+// the EXTRA you pay each month because of it: the new instalments (each { inst, n }) less the old loans' payments you no longer make
+function finFlows(parts, oldLoans) {
+  const olds = (oldLoans || []).map(finSched), N = Math.max(0, ...parts.map((x) => x.n), ...olds.map((o) => o.length)), out = [];
+  for (let k = 1; k <= N; k++) out.push(parts.reduce((a, x) => a + (k <= x.n ? x.inst : 0), 0) - olds.reduce((a, o) => a + (k <= o.length ? o[k - 1] : 0), 0));
+  return out;
+}
+// the true cost of the cash: the yearly rate (APR, monthly × 12) at which those extra payments are worth the cash received
+function finTrueCost(cash, flows) {
+  if (!(cash > 1) || !flows || !flows.length) return null;
+  const pv = (r) => flows.reduce((a, c, k) => a + c / Math.pow(1 + r, k + 1), 0);
+  let lo = -0.02, hi = 1;
+  if (pv(lo) < cash) return lo * 1200; if (pv(hi) > cash) return hi * 1200;
+  for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (pv(mid) > cash) lo = mid; else hi = mid; }
+  return (lo + hi) / 2 * 1200;
+}
+// three checks and one verdict. o = { cash, fees, flows, instAfter, ref (the APR of a plain new loan of that kind) }
+//   price: the true cost against ref — "ok" within adviceNear points, "costly" up to adviceFar, "bad" beyond, or when the cash is
+//   under adviceFeeTimes × the fees; afford: income − living costs − every instalment after it, as % of income — "ok" from
+//   adviceLeftOk, "costly" from adviceLeftMin, "bad" under; worth (when useReturn is given): does the use earn more than it costs?
+//   verdict = the worst: "take" · "costly" · "no". reasons[] say which check decided, in words.
+function finAssess(P, S, o) {
+  if (!(o.cash > 1)) return null;
+  const pc = (x) => `${x.toFixed(1)}%`, n0 = (x) => Math.round(x).toLocaleString("en-US");
+  const ref = o.ref == null ? S.rPl : o.ref, trueCost = finTrueCost(o.cash, o.flows), gap = trueCost == null ? 0 : trueCost - ref;
+  const feeHeavy = o.fees > 1 && o.cash < P.adviceFeeTimes * o.fees;
+  const price = gap > P.adviceFar || feeHeavy ? "bad" : gap > P.adviceNear ? "costly" : "ok";
+  const left = S.income - (+P.livingExpenses || 0) - o.instAfter, leftPct = S.income > 0 ? left / S.income * 100 : 0;
+  const afford = leftPct < P.adviceLeftMin ? "bad" : leftPct < P.adviceLeftOk ? "costly" : "ok";
+  const use = P.useReturn == null || P.useReturn === "" || isNaN(+P.useReturn) ? null : +P.useReturn, worth = use == null || trueCost == null ? null : use >= trueCost;
+  const verdict = price === "bad" || afford === "bad" ? "no" : price === "costly" || afford === "costly" || worth === false ? "costly" : "take";
+  const reasons = [];
+  if (trueCost != null) reasons.push(price === "ok" ? `The cash costs ${pc(trueCost)} a year — in line with a plain new loan (${pc(ref)}).` : feeHeavy && gap <= P.adviceFar ? `The cash (${n0(o.cash)}) is less than ${P.adviceFeeTimes} times the fees (${n0(o.fees)}) — too little for what it costs to get.` : `The cash really costs ${pc(trueCost)} a year, ${gap.toFixed(1)} points above a plain new loan (${pc(ref)}): you re-borrow old debt at the new rate and restart its term to release it.`);
+  reasons.push(afford === "ok" ? `After living costs and every instalment ${n0(left)} a month is left (${leftPct.toFixed(0)}% of income).` : afford === "costly" ? `It is tight: only ${n0(left)} a month is left after living costs and instalments (${leftPct.toFixed(0)}% of income).` : left < 0 ? `It does not fit: living costs and instalments exceed your income by ${n0(-left)} a month.` : `Too heavy: only ${n0(left)} a month is left after living costs and instalments (${leftPct.toFixed(0)}% of income), whatever the bank allows.`);
+  if (worth != null) reasons.push(worth ? `The use earns ${pc(use)} a year, more than the cash costs — worth it.` : `The use earns ${pc(use)} a year, less than the ${pc(trueCost)} the cash costs — not worth it for that purpose.`);
+  else if (trueCost != null) reasons.push(`It pays only if the money earns or saves more than ${pc(trueCost)} a year.`);
+  return { verdict, trueCost, ref, gap, price, afford, left, leftPct, worth, feeHeavy, reasons };
+}
+
 // instalment room `room` over `units` loans, each at most capInst → the amounts
 function finSplit(room, units, S) {
   const amounts = []; let left = Math.max(0, room);
@@ -143,13 +190,16 @@ function finOffers(profile, D, st) {
   const units = Math.max(0, Math.min(2, S.slots)), room = Math.min(S.totalRoom, units * S.perLoanInst), parts = finSplit(room, units, S);
   const amount = parts.reduce((a, x) => a + x.amount, 0);
   out.personal = { amount, inst: parts.reduce((a, x) => a + x.inst, 0), parts, units,
+    advice: finAssess(P, S, { cash: amount, fees: 0, flows: finFlows(parts.map((x) => ({ inst: x.inst, n: S.nPl })), []), instAfter: S.inst + parts.reduce((a, x) => a + x.inst, 0) }),
     limitedBy: units < 1 ? `${P.maxPersonalLoans} personal loans already running` : S.totalRoom < 1 ? `your instalments already use the ${S.capPct}% limit` : S.totalRoom < units * S.perLoanInst - 1 ? `what is left of the ${S.capPct}% limit on all instalments` : S.perLoanInst < S.income * P.perLoanCap / 100 - 1 ? `the bank's ceiling of ${Math.round(P.plCap).toLocaleString("en-US")} per loan` : `${P.perLoanCap}% of income per personal loan${units > 1 ? " (two loans)" : ""}` };
   // each old personal loan refinanced on its own: its instalment may rise into the free room, up to the per-loan limit
   out.refis = S.loans.filter((l) => l.running && l.type !== "mortgage").map((l) => {
     if (!l.refiOk) return { id: l.id, name: l.name, ok: false, why: l.canRefi === false ? "marked: may not be refinanced" : `not yet ${P.refiMinMonths} months old`, from: l.refiFrom };
     const inst = Math.min(S.perLoanInst, l.inst + S.totalRoom), newAmount = Math.min(rePrincipalFor(inst, S.rPl, S.nPl), P.plCap), cash = newAmount - l.settleCost;
     const same = Math.min(rePrincipalFor(Math.min(l.inst, S.perLoanInst), S.rPl, S.nPl), P.plCap) - l.settleCost;
-    return { id: l.id, name: l.name, ok: cash > 1, why: cash > 1 ? "" : "the largest new loan would not clear it", amount: newAmount, payoff: l.settleCost, fee: l.fee + l.accrued, cash, inst, oldInst: l.inst, cashSameInst: same, dearer: S.rPl > l.rate + 1e-9, newApr: S.rPl, oldApr: l.rate };
+    return { id: l.id, name: l.name, ok: cash > 1, why: cash > 1 ? "" : "the largest new loan would not clear it", amount: newAmount, payoff: l.settleCost, fee: l.fee + l.accrued, cash, inst, oldInst: l.inst, cashSameInst: same, dearer: S.rPl > l.rate + 1e-9, newApr: S.rPl, oldApr: l.rate,
+      extraProfit: inst * S.nPl - newAmount + l.fee + l.accrued - finRemProfit(l),
+      advice: cash > 1 ? finAssess(P, S, { cash, fees: l.fee + l.accrued, flows: finFlows([{ inst, n: S.nPl }], [l]), instAfter: S.inst - l.inst + inst }) : null };
   });
   // a mortgage: what your instalment room carries, and what each property (or the home you would buy) allows
   const carry = rePrincipalFor(S.mortRoom, S.rM, S.nM), collateral = S.props.reduce((a, x) => a + x.ltvRoom, 0) + S.purchaseRoom;
@@ -189,12 +239,16 @@ function finBest(profile, D, st) {
   const profitOf = (amount, r, n) => amount > 1 ? rePmt(amount, r, n) * n - amount : 0;
   const keptDebt = S.loans.reduce((a, l) => a + (l.running && !p.refi.includes(l) ? l.bal : 0), 0);
   const instAfter = S.inst - p.freed + p.inst + m.inst;
+  const profit = p.parts.reduce((a, x) => a + profitOf(x.amount, S.rPl, S.nPl), 0) + profitOf(m.amount, S.rM, S.nM);
+  const feesPaid = p.refi.reduce((a, l) => a + l.fee + l.accrued, 0), oldProfitSaved = p.refi.reduce((a, l) => a + finRemProfit(l), 0);
   return {
     date: D, state: S, order: useB ? "mortgageFirst" : "personalFirst", personal: p, mortgage: m,
     total: tot(p, m), cash: cashOf(p, m), toSeller: m.purchase, replaces: p.payoff,
     cashOnly: { personal: pA, cash: pA.cash },                       // the most cash from personal loans alone
     debtAfter: keptDebt + p.amount + m.amount, debtNow: S.debt, instAfter, instPctAfter: S.income > 0 ? instAfter / S.income * 100 : 0,
-    profit: p.parts.reduce((a, x) => a + profitOf(x.amount, S.rPl, S.nPl), 0) + profitOf(m.amount, S.rM, S.nM),
+    profit, feesPaid, oldProfitSaved, extraProfit: profit + feesPaid - oldProfitSaved,   // extra = against keeping your loans as they are
+    advice: finAssess(P, S, { cash: p.cash + m.amount, fees: feesPaid, instAfter, ref: tot(p, m) > 1 ? (p.amount * S.rPl + m.amount * S.rM) / tot(p, m) : S.rPl,
+      flows: finFlows(p.parts.map((x) => ({ inst: x.inst, n: S.nPl })).concat(m.amount > 1 ? [{ inst: m.inst, n: S.nM }] : []), p.refi) }),
   };
 }
 
@@ -213,7 +267,7 @@ function finTimeline(profile, from, months) {
       if (Math.abs(S.income - prevS.income) > 0.5) ev.push(`income ${S.income > prevS.income ? "rises" : "falls"} to ${Math.round(S.income).toLocaleString("en-US")}`);
       if (S.capPct !== prevS.capPct) ev.push(`the limit on all instalments becomes ${S.capPct}%`);
     }
-    rows.push({ date: d, total: b.total, cash: b.cash, personal: b.personal.amount, mortgage: b.mortgage.amount, cashOnly: b.cashOnly.cash, inst: S.inst, instPct: S.instPct, capPct: S.capPct, income: S.income, debt: S.debt, events: ev, jump: prev ? b.cash - prev.cash : 0 });
+    rows.push({ date: d, total: b.total, cash: b.cash, personal: b.personal.amount, mortgage: b.mortgage.amount, cashOnly: b.cashOnly.cash, verdict: b.advice ? b.advice.verdict : null, trueCost: b.advice ? b.advice.trueCost : null, inst: S.inst, instPct: S.instPct, capPct: S.capPct, income: S.income, debt: S.debt, events: ev, jump: prev ? b.cash - prev.cash : 0 });
     prev = b; prevS = S;
   }
   return rows;
@@ -227,7 +281,7 @@ function finPlan(profile, amount, byDate, from) {
   const first = rows.find((r) => r.cashOnly >= need - 0.5) || null;
   // on byDate: the cheapest mix that reaches it — every subset of refinanceable loans, the new borrowing sized to the need
   const S = finState({ ...P, __m: true }, byDate), el = S.loans.filter((l) => l.running && l.refiOk).slice(0, 10);
-  const remProfit = (l) => { let b = l.bal, s = 0; const r = l.rate / 1200; for (let k = 0; k < 1200 && b > 0.5; k++) { const i = b * r; s += i; b -= Math.min(b + i, l.inst) - i; } return s; };
+  const remProfit = finRemProfit;
   let best = null;
   for (let mask = 0; mask < (1 << el.length); mask++) {
     const T = el.filter((_, k) => mask & (1 << k)), units = Math.max(0, Math.min(T.length + 2, P.maxPersonalLoans - (S.personalCount - T.length)));
@@ -236,9 +290,10 @@ function finPlan(profile, amount, byDate, from) {
     const room = Math.min(S.totalRoom + freed, units * S.perLoanInst), max = finSplit(room, units, S).reduce((a, x) => a + x.amount, 0);
     if (max < gross - 0.5) continue;
     const inst = rePmt(gross, S.rPl, S.nPl), cost = inst * S.nPl - gross + T.reduce((a, l) => a + l.fee + l.accrued - remProfit(l), 0);
-    const c = { refi: T.map((l) => ({ id: l.id, name: l.name, payoff: l.settleCost })), gross, payoff, inst, instChange: inst - freed, cost, loans: Math.max(1, Math.ceil(inst / S.perLoanInst - 1e-9)) };
+    const c = { refi: T.map((l) => ({ id: l.id, name: l.name, payoff: l.settleCost })), gross, payoff, inst, instChange: inst - freed, cost, T, loans: Math.max(1, Math.ceil(inst / S.perLoanInst - 1e-9)) };
     if (!best || c.cost < best.cost - 1 || (Math.abs(c.cost - best.cost) <= 1 && c.refi.length < best.refi.length)) best = c;
   }
+  if (best) { best.advice = finAssess(P, S, { cash: need, fees: best.T.reduce((a, l) => a + l.fee + l.accrued, 0), flows: finFlows([{ inst: best.inst, n: S.nPl }], best.T), instAfter: S.inst + best.instChange }); delete best.T; }
   return { amount: need, byDate, possible: !!best, best, firstDate: first ? first.date : null, maxOnDate: finBestPersonal(S, 0).cash };
 }
 
@@ -311,14 +366,15 @@ function finAdvice(profile, D) {
 function finScenario(profile, actions) {
   const P = finMerge(profile), work = { ...P, loans: P.loans.map((l) => ({ ...l })) };
   const list = (actions || []).filter((a) => a && finParse(a.date)).map((a, i) => ({ ...a, date: finFmt(finParse(a.date)), _i: i })).sort((a, b) => finDays(a.date) - finDays(b.date) || a._i - b._i);
-  const remProfit = (l) => { let b = l.bal, s = 0; const r = l.rate / 1200; for (let k = 0; k < 1200 && b > 0.5; k++) { const i = b * r; s += i; b -= Math.min(b + i, l.inst) - i; } return s; };
+  const remProfit = finRemProfit;
   const steps = []; let n = 0;
   for (const a of list) {
     const S = finState(work, a.date), l = a.kind === "new" ? null : S.loans.find((x) => String(x.id) === String(a.loanId));
     const src = l ? work.loans.find((x) => String(x.id) === String(a.loanId)) : null;
     const fail = (why, firstDate) => steps.push({ ...a, name: l ? l.name : "New personal loan", ok: false, why, firstDate: firstDate || null, cash: 0, instAfter: S.inst, instPctAfter: S.instPct, debtAfter: S.debt });
     const addLoan = (name, amount, origin) => { const inst = rePmt(amount, S.rPl, S.nPl), nl = { id: `plan${++n}-${a.date}`, name, type: "personal", balance: amount, installment: inst, monthsLeft: S.nPl, rate: S.rPl, ageMonths: 0, asOf: a.date, startDate: a.date, canRefi: true, canSettle: true, origin: origin == null ? null : origin, planned: true }; work.loans.push(nl); return { nl, inst }; };
-    const done = (o) => { const A = finState(work, a.date); steps.push({ ...a, ok: true, why: "", firstDate: null, ...o, instAfter: A.inst, instPctAfter: A.instPct, debtAfter: A.debt }); };
+    const done = (o) => { const A = finState(work, a.date); steps.push({ ...a, ok: true, why: "", firstDate: null, ...o, instAfter: A.inst, instPctAfter: A.instPct, debtAfter: A.debt,
+      advice: o.cash > 1 ? finAssess(P, S, { cash: o.cash, fees: o.fee || 0, flows: finFlows([{ inst: o.instNew, n: S.nPl }], a.kind === "refi" ? [l] : []), instAfter: A.inst }) : null }); };
     if (a.kind === "new") {
       if (S.slots < 1) { fail(`${P.maxPersonalLoans} personal loans are already running on that date`); continue; }
       const max = Math.min(S.perLoanInst, S.totalRoom), want = typeof a.size === "number" ? Math.min(max, Math.max(0, a.size)) : max;
@@ -347,7 +403,10 @@ function finScenario(profile, actions) {
     done({ name: l.name, amount, payoff: l.settleCost, fee: l.fee + l.accrued, cash: amount - l.settleCost, instOld: l.inst, instNew: inst, minInst, maxInst, endDate: finLoanAt(nl, work, a.date).endDate, extraProfit: inst * S.nPl - amount + l.fee + l.accrued - remProfit(l), newId: nl.id });
   }
   const ok = steps.filter((s) => s.ok), cashIn = ok.reduce((x, s) => x + Math.max(0, s.cash), 0), cashOut = ok.reduce((x, s) => x + Math.max(0, -s.cash), 0);
-  return { steps, cashIn, cashOut, net: cashIn - cashOut, extraProfit: ok.reduce((x, s) => x + s.extraProfit, 0), profile: work };
+  // the plan as a whole: the worst step decides; its true cost is the steps' cost weighted by their cash
+  const adv = ok.filter((s) => s.advice), rank = { take: 0, costly: 1, no: 2 }, w = adv.reduce((x, s) => x + s.cash, 0);
+  const advice = adv.length ? { verdict: adv.reduce((v, s) => (rank[s.advice.verdict] > rank[v] ? s.advice.verdict : v), "take"), trueCost: w > 0 ? adv.reduce((x, s) => x + (s.advice.trueCost || 0) * s.cash, 0) / w : null, worst: adv.slice().sort((a, b) => rank[b.advice.verdict] - rank[a.advice.verdict])[0].name } : null;
+  return { steps, cashIn, cashOut, net: cashIn - cashOut, extraProfit: ok.reduce((x, s) => x + s.extraProfit, 0), advice, profile: work };
 }
 // the first date on which every personal loan that may be refinanced is old enough (null: none, or one never is in 10 years)
 function finFirstUnified(profile, from) {
